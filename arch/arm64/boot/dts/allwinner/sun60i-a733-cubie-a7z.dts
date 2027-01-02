@@ -394,10 +394,10 @@
 
 &r_pio {
 	/*
-	 * PL powers the PMIC bus itself, so firmware must keep ALDO1 enabled:
-	 * vcc-pl-supply = <&reg_aldo1>;
+	 * Do not describe vcc-pm here. ALDO1 is provided by the PMIC on the same
+	 * I2C bus, so linking r_pio to it creates a circular dependency through
+	 * r_i2c0's pinctrl.
 	 */
-	vcc-pm-supply = <&reg_aldo1>;
 };
 
 &rtc {
