@@ -306,6 +306,11 @@ config MAXLINEAR_GPHY
 	  Support for the Maxlinear GPY115, GPY211, GPY212, GPY215,
 	  GPY241, GPY245 PHYs.
 
+config MAXIO_PHY
+	tristate "Maxio MAE0621A-Q3C PHY"
+	help
+	  Support the Maxio Gigabit Ethernet PHY on Radxa Cubie A7A.
+
 config MAXLINEAR_86110_PHY
 	tristate "MaxLinear MXL86110 PHY support"
 	help

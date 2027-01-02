@@ -193,7 +193,7 @@
 };
 
 &gmac0 {
-	/* No PHY driver, so the MAC adds the RGMII delays */
+	/* The MAC supplies both RGMII delays. */
 	phy-mode = "rgmii";
 	tx-internal-delay-ps = <1200>;
 	rx-internal-delay-ps = <1000>;
