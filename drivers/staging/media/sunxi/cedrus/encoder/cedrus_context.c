@@ -388,6 +388,17 @@ static int cedrus_context_queue_setup(struct vb2_queue *queue,
 
 	pix_format = &format->fmt.pix;
 
+	/* Bound the capture pool while retaining the negotiated buffer size. */
+	if (format_type == CEDRUS_FORMAT_TYPE_CODED) {
+		unsigned int allocated = vb2_get_num_buffers(queue);
+		unsigned int size = *planes_count ? sizes[0] : pix_format->sizeimage;
+		unsigned int limit = size ? max(2U, SZ_64M / size) : 0;
+
+		if (allocated >= limit)
+			return -ENOBUFS;
+		*buffers_count = min(*buffers_count, limit - allocated);
+	}
+
 	if (*planes_count) {
 		if (sizes[0] < pix_format->sizeimage)
 			return -EINVAL;

@@ -236,7 +236,7 @@ static int cedrus_enc_format_propagate(struct cedrus_context *ctx,
 	if (ret)
 		return ret;
 
-	ctx->v4l2.format_coded.fmt.pix.sizeimage = 0;
+	/* Preserve the capture size negotiated before setting the input format. */
 
 	return cedrus_proc_format_coded_prepare(ctx, &ctx->v4l2.format_coded);
 }

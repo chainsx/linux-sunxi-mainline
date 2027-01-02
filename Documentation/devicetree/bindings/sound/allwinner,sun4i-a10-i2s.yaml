@@ -32,6 +32,7 @@ properties:
           - const: allwinner,sun8i-h3-i2s
       - const: allwinner,sun50i-h6-i2s
       - const: allwinner,sun50i-r329-i2s
+      - const: allwinner,sun60i-a733-i2s
       - items:
           - enum:
               - allwinner,sun20i-d1-i2s
@@ -68,6 +69,15 @@ allOf:
       properties:
         compatible:
           contains:
+            const: allwinner,sun60i-a733-i2s
+    else:
+      required:
+        - interrupts
+
+  - if:
+      properties:
+        compatible:
+          contains:
             enum:
               - allwinner,sun6i-a31-i2s
               - allwinner,sun8i-a83t-i2s
@@ -75,6 +85,7 @@ allOf:
               - allwinner,sun50i-a64-codec-i2s
               - allwinner,sun50i-h6-i2s
               - allwinner,sun50i-r329-i2s
+              - allwinner,sun60i-a733-i2s
 
     then:
       required:
@@ -125,7 +136,6 @@ required:
   - "#sound-dai-cells"
   - compatible
   - reg
-  - interrupts
   - clocks
   - clock-names
   - dmas

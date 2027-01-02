@@ -122,7 +122,26 @@
 		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL_HIGH>,
 			     <GIC_PPI 14 IRQ_TYPE_LEVEL_HIGH>,
 			     <GIC_PPI 11 IRQ_TYPE_LEVEL_HIGH>,
-			     <GIC_PPI 10 IRQ_TYPE_LEVEL_HIGH>;
+			     <GIC_PPI 10 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_PPI 12 IRQ_TYPE_LEVEL_HIGH>;
+	};
+
+	hdmi_sound: sound-hdmi {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "A733 HDMI";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,mclk-fs = <128>;
+		status = "disabled";
+
+		simple-audio-card,cpu {
+			sound-dai = <&i2s3>;
+			dai-tdm-slot-num = <2>;
+			dai-tdm-slot-width = <32>;
+		};
+
+		simple-audio-card,codec {
+			sound-dai = <&hdmi>;
+		};
 	};
 
 	soc@0 {
@@ -191,6 +210,10 @@
 			display_clocks: clock@8000 {
 				compatible = "allwinner,sun60i-a733-de33-clk";
 				reg = <0x8000 0x100>;
+				assigned-clocks = <&ccu CLK_PLL_DE_12X>, <&ccu CLK_PLL_DE_3X>,
+						  <&ccu CLK_DE0>;
+				assigned-clock-parents = <0>, <0>, <&ccu CLK_PLL_DE_3X>;
+				assigned-clock-rates = <1800000000>, <600000000>, <600000000>;
 				clocks = <&ccu CLK_BUS_DE0>, <&ccu CLK_DE0>;
 				clock-names = "bus", "mod";
 				resets = <&ccu RST_BUS_DE0>;
@@ -615,6 +638,19 @@
 			#size-cells = <0>;
 		};
 
+		gpadc: adc@2521000 {
+			compatible = "allwinner,sun60i-a733-gpadc", "allwinner,sun55i-a523-gpadc";
+			reg = <0x02521000 0x400>;
+			clocks = <&ccu CLK_BUS_GPADC0>, <&ccu CLK_GPADC0_24M>;
+			clock-names = "bus", "mod";
+			resets = <&ccu RST_BUS_GPADC0>;
+			interrupts = <GIC_SPI 38 IRQ_TYPE_LEVEL_HIGH>;
+			#io-channel-cells = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		ths: thermal-sensor@2522000 {
 			compatible = "allwinner,sun60i-a733-ths";
 			reg = <0x02522000 0x1000>;
@@ -625,6 +661,41 @@
 			nvmem-cells = <&ths_calibration>;
 			nvmem-cell-names = "calibration";
 			#thermal-sensor-cells = <1>;
+		};
+
+		lradc: lradc@2524000 {
+			compatible = "allwinner,sun60i-a733-lradc", "allwinner,sun50i-r329-lradc";
+			reg = <0x02524000 0x100>;
+			interrupts = <GIC_SPI 37 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_LRADC>;
+			resets = <&ccu RST_BUS_LRADC>;
+			status = "disabled";
+		};
+
+		pwm1: pwm@2528000 {
+			compatible = "allwinner,sun60i-a733-pwm";
+			reg = <0x02528000 0x400>;
+			clocks = <&ccu CLK_BUS_PWM1>, <&osc26M>, <&ccu CLK_APB0>;
+			clock-names = "bus", "hosc", "apb";
+			resets = <&ccu RST_BUS_PWM1>;
+			#pwm-cells = <3>;
+			allwinner,npwms = <10>;
+			status = "disabled";
+		};
+
+		i2s3: i2s@2535000 {
+			compatible = "allwinner,sun60i-a733-i2s";
+			reg = <0x02535000 0xa0>;
+			clocks = <&ccu CLK_BUS_I2SPCM3>, <&ccu CLK_I2SPCM3>;
+			clock-names = "apb", "mod";
+			assigned-clocks = <&ccu CLK_PLL_AUDIO0_4X>, <&ccu CLK_PLL_AUDIO1>,
+					  <&ccu CLK_PLL_AUDIO1_DIV5>;
+			assigned-clock-rates = <90316800>, <3072000000>, <614400000>;
+			resets = <&ccu RST_BUS_I2SPCM3>;
+			dmas = <&dma 6>, <&dma 6>;
+			dma-names = "rx", "tx";
+			#sound-dai-cells = <0>;
+			status = "disabled";
 		};
 
 		spi0: spi@2540000 {
@@ -720,6 +791,10 @@
 
 			ths_calibration: thermal-sensor-calibration@44 {
 				reg = <0x44 0xc>;
+			};
+
+			ufs_calibration: ufs-calibration@60 {
+				reg = <0x60 0x8>;
 			};
 
 			cpu_speed_grade: cpu-speed-grade@4c {
@@ -920,6 +995,31 @@
 
 				queue0 {};
 			};
+		};
+
+		ufs: ufs@4520000 {
+			compatible = "allwinner,sun60i-a733-ufs";
+			reg = <0x04520000 0x10000>;
+			interrupts = <GIC_SPI 165 IRQ_TYPE_EDGE_RISING>;
+			clocks = <&ccu CLK_UFS_CFG>, <&ccu CLK_BUS_UFS>,
+				 <&ccu CLK_BUS_MSI_LITE1>, <&ccu CLK_AHB_STORE>,
+				 <&ccu CLK_MBUS_STORE>, <&ccu CLK_UFS_AXI>,
+				 <&rtc CLK_HOSC_UFS>;
+			clock-names = "cfg", "ahb", "msi", "store-ahb",
+				      "store-mbus", "axi", "ref_clk";
+			freq-table-hz = <19200000 19200000>, <0 0>, <0 0>,
+					<0 0>, <0 0>, <200000000 200000000>, <0 0>;
+			assigned-clocks = <&ccu CLK_UFS_AXI>, <&ccu CLK_UFS_CFG>;
+			assigned-clock-parents = <&ccu CLK_PLL_PERIPH0_200M>,
+						 <&ccu CLK_PLL_PERIPH0_480M>;
+			resets = <&ccu RST_BUS_UFS_CORE>, <&ccu RST_BUS_UFS_PHY>,
+				 <&ccu RST_BUS_UFS_AXI>, <&ccu RST_BUS_UFS_AHB>;
+			reset-names = "core", "phy", "axi", "ahb";
+			nvmem-cells = <&ufs_calibration>;
+			nvmem-cell-names = "calibration";
+			ref-clk-freq = <26000000>;
+			lanes-per-direction = <2>;
+			status = "disabled";
 		};
 
 		dma: dma-controller@4601000 {
@@ -1124,6 +1224,16 @@
 			#power-domain-cells = <1>;
 		};
 
+		r_ir: ir@7040000 {
+			compatible = "allwinner,sun60i-a733-ir", "allwinner,sun6i-a31-ir";
+			reg = <0x07040000 0x400>;
+			interrupts = <GIC_SPI 206 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&r_ccu CLK_BUS_R_IR_RX>, <&r_ccu CLK_R_IR_RX>;
+			clock-names = "apb", "ir";
+			resets = <&r_ccu RST_BUS_R_IR_RX>;
+			status = "disabled";
+		};
+
 		r_i2c0: i2c@7083000 {
 			compatible = "allwinner,sun60i-a733-i2c",
 				     "allwinner,sun8i-v536-i2c",
@@ -1228,6 +1338,7 @@
 		};
 
 		hdmi: hdmi@5520000 {
+			#sound-dai-cells = <0>;
 			compatible = "allwinner,sun60i-a733-dw-hdmi";
 			reg = <0x05520000 0x10000>;
 			reg-io-width = <1>;
@@ -1428,14 +1539,30 @@
 
 		ddr-thermal {
 			polling-delay-passive = <0>;
-			polling-delay = <0>;
+			polling-delay = <1000>;
 			thermal-sensors = <&ths 1>;
+
+			trips {
+				ddr-critical {
+					temperature = <110000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
 		};
 
 		npu-thermal {
 			polling-delay-passive = <0>;
-			polling-delay = <0>;
+			polling-delay = <1000>;
 			thermal-sensors = <&ths 2>;
+
+			trips {
+				npu-critical {
+					temperature = <110000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
 		};
 
 		cpul-thermal {

@@ -7,12 +7,7 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/leds/common.h>
-
-/* The A7Z board uses a 24 MHz DCXO, unlike the A7A 26 MHz variant. */
-&osc26M {
-	clock-frequency = <24000000>;
-	clock-output-names = "osc24M";
-};
+#include <dt-bindings/usb/pd.h>
 
 / {
 	model = "Radxa Cubie A7Z";
@@ -21,6 +16,10 @@
 	aliases {
 		mmc0 = &mmc0;
 		serial0 = &uart0;
+		serial1 = &uart1;
+		i2c2 = &i2c2;
+		i2c7 = &i2c7;
+		spi1 = &spi1;
 	};
 
 	chosen {
@@ -42,6 +41,47 @@
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
 		clock-frequency = <32768>;
+	};
+
+	hdmi-connector {
+		compatible = "hdmi-connector";
+		type = "d";
+
+		port {
+			hdmi_con_in: endpoint {
+				remote-endpoint = <&hdmi_out_con>;
+			};
+		};
+	};
+
+	reg_pcie_3v3: regulator-pcie-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "pcie-3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		vin-supply = <&reg_dcdc1>;
+		gpio = <&pio 3 20 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <50000>;
+	};
+
+	reg_usb2_vbus: regulator-usb2-vbus {
+		compatible = "regulator-fixed";
+		regulator-name = "usb2-vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		vin-supply = <&reg_vcc5v0>;
+		gpio = <&r_pio 0 2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+	};
+
+	fan0: pwm-fan {
+		compatible = "pwm-fan";
+		#cooling-cells = <2>;
+		cooling-levels = <0 50 102 170 255>;
+		fan-supply = <&reg_swout1>;
+		pwms = <&pwm1 9 25000 0>;
 	};
 
 	leds {
@@ -105,6 +145,14 @@
 	};
 };
 
+&combophy0 {
+	status = "okay";
+};
+
+&combophy1 {
+	status = "okay";
+};
+
 &cpu0 {
 	cpu-supply = <&reg_dcdc5>;
 };
@@ -137,6 +185,26 @@
 	cpu-supply = <&reg_dcdc3>;
 };
 
+&de {
+	status = "okay";
+};
+
+&dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "host";
+
+	port {
+		dwc3_role: endpoint {
+			remote-endpoint = <&usb_role>;
+		};
+	};
+};
+
+&ehci0 {
+	status = "okay";
+};
+
 &ehci1 {
 	status = "okay";
 };
@@ -146,12 +214,31 @@
 	status = "okay";
 };
 
+&hdmi {
+	hvcc-supply = <&reg_cldo2>;
+	status = "okay";
+};
+
+&hdmi_sound {
+	status = "okay";
+};
+
+&i2s3 {
+	status = "okay";
+};
+
+&hdmi_out {
+	hdmi_out_con: endpoint {
+		remote-endpoint = <&hdmi_con_in>;
+	};
+};
+
 &mmc0 {
 	bus-width = <4>;
 	no-mmc;
 	no-sdio;
-	sd-uhs-sdr50;
-	sd-uhs-sdr104;
+	/* Keep the SD bus at high speed until UHS tuning is reliable. */
+	max-frequency = <50000000>;
 	vqmmc-supply = <&reg_vcc_pf>;
 	/* v1.11 has an external 10k pull-up on PF6, v1.10 does not. */
 	cd-gpios = <&pio 5 6 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>; /* PF6 */
@@ -168,7 +255,17 @@
 	status = "okay";
 };
 
+&ohci0 {
+	status = "okay";
+};
+
 &ohci1 {
+	status = "okay";
+};
+
+&pcie {
+	reset-gpios = <&pio 3 22 GPIO_ACTIVE_LOW>;
+	vpcie3v3-supply = <&reg_pcie_3v3>;
 	status = "okay";
 };
 
@@ -192,11 +289,24 @@
 		regulator-max-microvolt = <3300000>;
 	};
 
+	pwm1_9_pins: pwm1-9-pins {
+		pins = "PJ27";
+		function = "pwm1_9";
+		allwinner,pinmux = <3>;
+		drive-strength = <10>;
+	};
+
 	uart0_pb_pins: uart0-pb-pins {
 		pins = "PB9", "PB10";
 		function = "uart0";
 		allwinner,pinmux = <2>;
 	};
+};
+
+&pwm1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pwm1_9_pins>;
+	status = "okay";
 };
 
 &r_i2c0 {
@@ -262,13 +372,13 @@
 				regulator-always-on;
 			};
 
-			cldo2 {
+			reg_cldo2: cldo2 {
 				regulator-name = "vcc18-hdmi";
 				regulator-min-microvolt = <1800000>;
 				regulator-max-microvolt = <1800000>;
 			};
 
-			cldo3 {
+			reg_cldo3: cldo3 {
 				/* DRAM PLL and PHY 1.8 V. */
 				regulator-name = "vcc-pll-dram";
 				regulator-min-microvolt = <1800000>;
@@ -283,7 +393,7 @@
 				regulator-max-microvolt = <1800000>;
 			};
 
-			dcdc1 {
+			reg_dcdc1: dcdc1 {
 				/* Board 3.3 V loads and the SWOUT1/2 input. */
 				regulator-name = "vcc-3v3";
 				regulator-min-microvolt = <3300000>;
@@ -300,6 +410,8 @@
 			};
 
 			reg_dcdc3: dcdc3 {
+				regulator-enable-ramp-delay = <1000>;
+				regulator-ramp-delay = <250>;
 				/* Powers the running Cortex-A76 CPUs. */
 				regulator-name = "vdd-cpub";
 				regulator-min-microvolt = <800000>;
@@ -316,6 +428,8 @@
 			};
 
 			reg_dcdc5: dcdc5 {
+				regulator-enable-ramp-delay = <1000>;
+				regulator-ramp-delay = <250>;
 				/* Powers the running Cortex-A55 CPUs. */
 				regulator-name = "vdd-cpul";
 				regulator-min-microvolt = <800000>;
@@ -339,10 +453,9 @@
 				regulator-always-on;
 			};
 
-			dcdc8 {
+			reg_dcdc8: dcdc8 {
+				/* Keep the firmware voltage. AXP318W cannot cross 1.54 V while enabled. */
 				regulator-name = "vcc-ufs-io";
-				regulator-min-microvolt = <1200000>;
-				regulator-max-microvolt = <1200000>;
 			};
 
 			reg_dcdc9: dcdc9 {
@@ -360,7 +473,7 @@
 				regulator-always-on;
 			};
 
-			dldo6 {
+			reg_dldo6: dldo6 {
 				regulator-name = "vcc-ufs";
 				regulator-min-microvolt = <2500000>;
 				regulator-max-microvolt = <2500000>;
@@ -399,6 +512,43 @@
 	 * I2C bus, so linking r_pio to it creates a circular dependency through
 	 * r_i2c0's pinctrl.
 	 */
+	r_i2c1_pins: r-i2c1-pins {
+		pins = "PL12", "PL13";
+		allwinner,pinmux = <3>;
+		function = "r_i2c1";
+		drive-strength = <30>;
+	};
+};
+
+&r_i2c1 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&r_i2c1_pins>;
+	status = "okay";
+
+	typec@4e {
+		compatible = "etekmicro,et7304";
+		reg = <0x4e>;
+		interrupt-parent = <&r_pio>;
+		interrupts = <0 3 IRQ_TYPE_LEVEL_LOW>;
+		vbus-supply = <&reg_usb2_vbus>;
+
+		port {
+			usb_role: endpoint {
+				remote-endpoint = <&dwc3_role>;
+			};
+		};
+
+		connector {
+			compatible = "usb-c-connector";
+			data-role = "dual";
+			power-role = "dual";
+			try-power-role = "sink";
+			op-sink-microwatt = <1000000>;
+			sink-pdos = <PDO_FIXED(5000, 500, PDO_FIXED_DUAL_ROLE | PDO_FIXED_DATA_SWAP)>;
+			source-pdos = <PDO_FIXED(5000, 500, PDO_FIXED_DUAL_ROLE | PDO_FIXED_DATA_SWAP)>;
+		};
+	};
 };
 
 &rtc {
@@ -413,6 +563,28 @@
 	status = "okay";
 };
 
+&ufs {
+	vcc-supply = <&reg_dldo6>;
+	vccq-supply = <&reg_dcdc8>;
+	vccq2-supply = <&reg_dcdc8>;
+	status = "okay";
+};
+
+&usb3 {
+	assigned-clocks = <&serdes_ccu CLK_SERDES_USB3_UTMI>,
+			  <&ccu CLK_USB2_SUSPEND>,
+			  <&ccu CLK_USB2_U2_REF>,
+			  <&ccu CLK_USB2_MF>,
+			  <&ccu CLK_USB2_U3_UTMI>,
+			  <&ccu CLK_USB2_U2_PIPE>;
+	assigned-clock-parents = <&ccu CLK_USB2_U2_REF>,
+				 <&ccu CLK_SYS_24M>,
+				 <&ccu CLK_SYS_24M>,
+				 <&ccu CLK_SYS_24M>;
+	assigned-clock-rates = <0>, <0>, <0>, <0>, <300000000>, <480000000>;
+	status = "okay";
+};
+
 &usbphy {
 	status = "okay";
 };
@@ -423,4 +595,164 @@
 
 &ve_enc {
 	status = "okay";
+};
+
+&{/thermal-zones/cpub-thermal} {
+	trips {
+		cpub_fan: fan-start {
+			temperature = <60000>;
+			hysteresis = <2000>;
+			type = "active";
+		};
+	};
+
+	cooling-maps {
+		fan-map {
+			trip = <&cpub_fan>;
+			cooling-device = <&fan0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&{/thermal-zones/cpul-thermal} {
+	trips {
+		cpul_fan: fan-start {
+			temperature = <60000>;
+			hysteresis = <2000>;
+			type = "active";
+		};
+	};
+
+	cooling-maps {
+		fan-map {
+			trip = <&cpul_fan>;
+			cooling-device = <&fan0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+		};
+	};
+};
+
+&pio {
+	i2c2_pd_pins: i2c2-pd-pins {
+		pins = "PD16", "PD17";
+		function = "i2c2";
+		allwinner,pinmux = <6>;
+	};
+
+	i2c7_pj_pins: i2c7-pj-pins {
+		pins = "PJ22", "PJ23";
+		function = "i2c7";
+		allwinner,pinmux = <6>;
+	};
+
+	spi1_pd_pins: spi1-pd-pins {
+		pins = "PD10", "PD11", "PD12", "PD13";
+		function = "spi1";
+		allwinner,pinmux = <6>;
+	};
+
+	uart1_pg_pins: uart1-pg-pins {
+		pins = "PG6", "PG7", "PG8", "PG9";
+		function = "uart1";
+		allwinner,pinmux = <2>;
+	};
+};
+
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pd_pins>;
+	status = "okay";
+};
+
+&i2c7 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c7_pj_pins>;
+	status = "okay";
+};
+
+&spi1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi1_pd_pins>;
+	status = "okay";
+};
+
+&uart1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart1_pg_pins>;
+	uart-has-rtscts;
+	status = "okay";
+};
+
+&r_pio {
+	r_ir_pins: r-ir-pins {
+		pins = "PL4";
+		function = "r_ir_rx";
+		allwinner,pinmux = <5>;
+		bias-pull-up;
+	};
+};
+
+&r_ir {
+	pinctrl-names = "default";
+	pinctrl-0 = <&r_ir_pins>;
+	status = "okay";
+};
+
+&gpadc {
+	status = "okay";
+
+	channel@0 {
+		reg = <0>;
+	};
+
+	channel@1 {
+		reg = <1>;
+	};
+
+	channel@2 {
+		reg = <2>;
+	};
+
+	channel@3 {
+		reg = <3>;
+	};
+};
+
+&lradc {
+	vref-supply = <&reg_cldo3>;
+	status = "okay";
+
+	button-210 {
+		label = "Volume Up";
+		linux,code = <115>;
+		channel = <0>;
+		voltage = <210000>;
+	};
+
+	button-410 {
+		label = "Volume Down";
+		linux,code = <114>;
+		channel = <0>;
+		voltage = <410000>;
+	};
+
+	button-590 {
+		label = "Menu";
+		linux,code = <139>;
+		channel = <0>;
+		voltage = <590000>;
+	};
+
+	button-750 {
+		label = "Enter";
+		linux,code = <28>;
+		channel = <0>;
+		voltage = <750000>;
+	};
+
+	button-880 {
+		label = "Home";
+		linux,code = <172>;
+		channel = <0>;
+		voltage = <880000>;
+	};
 };

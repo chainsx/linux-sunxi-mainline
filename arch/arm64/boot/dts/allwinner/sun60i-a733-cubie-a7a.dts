@@ -370,6 +370,7 @@
 
 			/* Supplies the "big" cluster (Cortex-A76 cores) */
 			reg_dcdc3: dcdc3 {
+				regulator-enable-ramp-delay = <1000>;
 				regulator-always-on;
 				regulator-min-microvolt = <800000>;
 				regulator-max-microvolt = <1050000>;
@@ -388,6 +389,7 @@
 
 			/* Supplies the "little" cluster (Cortex-A55 cores) */
 			reg_dcdc5: dcdc5 {
+				regulator-enable-ramp-delay = <1000>;
 				regulator-always-on;
 				regulator-min-microvolt = <800000>;
 				regulator-max-microvolt = <1050000>;
@@ -673,6 +675,14 @@
 	status = "okay";
 };
 
+&hdmi_sound {
+	status = "okay";
+};
+
+&i2s3 {
+	status = "okay";
+};
+
 &hdmi_out {
 	hdmi_out_con: endpoint {
 		remote-endpoint = <&hdmi_con_in>;
@@ -762,5 +772,104 @@
 				};
 			};
 		};
+	};
+};
+
+&ve_dec {
+	status = "okay";
+};
+
+&ve_enc {
+	status = "okay";
+};
+
+&r_pio {
+	r_ir_pins: r-ir-pins {
+		pins = "PL4";
+		function = "r_ir_rx";
+		allwinner,pinmux = <5>;
+		bias-pull-up;
+	};
+};
+
+&r_ir {
+	pinctrl-names = "default";
+	pinctrl-0 = <&r_ir_pins>;
+	status = "okay";
+};
+
+&gpadc {
+	status = "okay";
+
+	channel@0 {
+		reg = <0>;
+	};
+
+	channel@1 {
+		reg = <1>;
+	};
+
+	channel@2 {
+		reg = <2>;
+	};
+
+	channel@3 {
+		reg = <3>;
+	};
+
+	channel@4 {
+		reg = <4>;
+	};
+
+	channel@5 {
+		reg = <5>;
+	};
+
+	channel@6 {
+		reg = <6>;
+	};
+
+	channel@7 {
+		reg = <7>;
+	};
+};
+
+&lradc {
+	vref-supply = <&reg_cldo3>;
+	status = "okay";
+
+	button-210 {
+		label = "Volume Up";
+		linux,code = <115>;
+		channel = <0>;
+		voltage = <210000>;
+	};
+
+	button-410 {
+		label = "Volume Down";
+		linux,code = <114>;
+		channel = <0>;
+		voltage = <410000>;
+	};
+
+	button-590 {
+		label = "Menu";
+		linux,code = <139>;
+		channel = <0>;
+		voltage = <590000>;
+	};
+
+	button-750 {
+		label = "Enter";
+		linux,code = <28>;
+		channel = <0>;
+		voltage = <750000>;
+	};
+
+	button-880 {
+		label = "Home";
+		linux,code = <172>;
+		channel = <0>;
+		voltage = <880000>;
 	};
 };

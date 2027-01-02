@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/ufs/allwinner,sun60i-a733-ufs.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Allwinner A733 Universal Flash Storage host
+
+maintainers:
+  - chainsx <i@chainsx.cn>
+
+allOf:
+  - $ref: ufs-common.yaml#
+
+properties:
+  compatible:
+    const: allwinner,sun60i-a733-ufs
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 7
+
+  clock-names:
+    items:
+      - const: cfg
+      - const: ahb
+      - const: msi
+      - const: store-ahb
+      - const: store-mbus
+      - const: axi
+      - const: ref_clk
+
+  resets:
+    maxItems: 4
+
+  reset-names:
+    items:
+      - const: core
+      - const: phy
+      - const: axi
+      - const: ahb
+
+  nvmem-cells:
+    description: Eight bytes of M-PHY calibration data from SID.
+    maxItems: 1
+
+  nvmem-cell-names:
+    const: calibration
+
+  ref-clk-freq:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Internal device reference clock frequency in Hz.
+    const: 26000000
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - resets
+  - reset-names
+  - nvmem-cells
+  - nvmem-cell-names
+
+unevaluatedProperties: false

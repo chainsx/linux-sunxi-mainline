@@ -804,6 +804,7 @@ static const struct v4l2_ctrl_config cedrus_enc_h265_ctrl_configs[] = {
 	},
 	{
 		.id		= V4L2_CID_MPEG_VIDEO_HEVC_LEVEL,
+		.min		= V4L2_MPEG_VIDEO_HEVC_LEVEL_4,
 		.max		= V4L2_MPEG_VIDEO_HEVC_LEVEL_5,
 		.def		= V4L2_MPEG_VIDEO_HEVC_LEVEL_4_1,
 		.menu_skip_mask	= ~(BIT(V4L2_MPEG_VIDEO_HEVC_LEVEL_4) |

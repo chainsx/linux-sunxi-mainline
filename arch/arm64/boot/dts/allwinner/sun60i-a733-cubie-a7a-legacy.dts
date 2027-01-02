@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR MIT)
+#include "sun60i-a733-cubie-a7a.dts"
+
+&gpu {
+	compatible = "allwinner,sun60i-a733-pvrsrvkm";
+};
+
+&npu {
+	compatible = "allwinner,sun60i-a733-galcore";
+};
