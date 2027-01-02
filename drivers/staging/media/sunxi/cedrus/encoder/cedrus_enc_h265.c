@@ -18,6 +18,9 @@
 #include "cedrus_proc.h"
 #include "cedrus_regs.h"
 
+/* PARA1 holds a signed five-bit HEVC chroma QP offset. */
+#define CEDRUS_ENC_H265_CHROMA_QP_OFFSET (-4)
+
 #define CEDRUS_ENC_H265_AUX_DEBLK	0x00000
 #define CEDRUS_ENC_H265_AUX_9C		0x10000
 #define CEDRUS_ENC_H265_AUX_MV		0x20000
@@ -265,8 +268,8 @@ static void cedrus_enc_h265_put_pps(struct cedrus_context *cedrus_ctx)
 	cedrus_enc_h265_coded_bit(dev, 0);		/* constrained_intra_pred_flag */
 	cedrus_enc_h265_coded_bit(dev, 0);		/* transform_skip_enabled_flag */
 	cedrus_enc_h265_coded_bit(dev, 0);		/* cu_qp_delta_enabled_flag */
-	cedrus_enc_h265_coded_bit(dev, 1);		/* pps_cb_qp_offset = 0 -> se(0)=bit 1 */
-	cedrus_enc_h265_coded_bit(dev, 1);		/* pps_cr_qp_offset = 0 -> se(0)=bit 1 */
+	cedrus_enc_h265_coded_ue(dev, -2 * CEDRUS_ENC_H265_CHROMA_QP_OFFSET); /* pps_cb_qp_offset */
+	cedrus_enc_h265_coded_ue(dev, -2 * CEDRUS_ENC_H265_CHROMA_QP_OFFSET); /* pps_cr_qp_offset */
 	cedrus_enc_h265_coded_bit(dev, 0); /* pps_slice_chroma_qp_offsets_present_flag */
 	cedrus_enc_h265_coded_bit(dev, 0);		/* weighted_pred_flag */
 	cedrus_enc_h265_coded_bit(dev, 0);		/* weighted_bipred_flag */
@@ -311,7 +314,8 @@ static void cedrus_enc_h265_put_slice_header(struct cedrus_context *cedrus_ctx)
 	if (!is_idr) {
 		cedrus_enc_h265_coded_append(dev, job->poc & 0xff, 8); /* slice_pic_order_cnt_lsb */
 		cedrus_enc_h265_coded_bit(dev, 1);	/* short_term_ref_pic_set_sps_flag */
-		cedrus_enc_h265_coded_bit(dev, 1);	/* slice_temporal_mvp_enabled_flag */
+		/* The A733 encoder uses spatial predictors only. */
+		cedrus_enc_h265_coded_bit(dev, 0);	/* slice_temporal_mvp_enabled_flag */
 	}
 
 	cedrus_enc_h265_coded_bit(dev, 1);		/* slice_sao_luma_flag */
@@ -600,7 +604,7 @@ static int cedrus_enc_h265_job_configure(struct cedrus_context *cedrus_ctx)
 		     is_idr ? 0x00000100 : 0x00000110);
 
 	stride_mbs_div_48 = DIV_ROUND_UP(pix->bytesperline / 16, 48);
-	value = (0x1c << 16) |
+	value = FIELD_PREP(GENMASK(20, 16), CEDRUS_ENC_H265_CHROMA_QP_OFFSET & 0x1f) |
 		VE_ENC_AVC_PARA1_STRIDE_MBS_DIV_48(stride_mbs_div_48) |
 		VE_ENC_AVC_PARA1_FIXED_QP(job->qp);
 	cedrus_write(dev, VE_ENC_AVC_PARA1_REG, value);
