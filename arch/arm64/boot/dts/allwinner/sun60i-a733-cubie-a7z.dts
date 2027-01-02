@@ -211,7 +211,8 @@
 		interrupt-controller;
 		#interrupt-cells = <1>;
 		aldo156in-supply = <&reg_ps>;
-		aldo234in-supply = <&reg_aldo1>;
+		/* Keep PMIC input rails external to avoid an ALDO1 -> PMIC cycle. */
+		aldo234in-supply = <&reg_ps>;
 		/* v1.10: BLDOIN from SWOUT2 and CLDOIN from PS */
 		bldoin-supply = <&reg_ldo_input>;
 		cldoin-supply = <&reg_ldo_input>;
