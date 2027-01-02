@@ -931,6 +931,7 @@ M:	Maxime Ripard <mripard@kernel.org>
 M:	Paul Kocialkowski <paulk@sys-base.io>
 L:	linux-media@vger.kernel.org
 S:	Maintained
+F:	Documentation/devicetree/bindings/media/allwinner,sun60i-a733-video-engine.yaml
 F:	drivers/staging/media/sunxi/cedrus/
 
 ALPHA PORT

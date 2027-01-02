@@ -3,10 +3,13 @@
  * Copyright (c) 2018 Jernej Skrabec <jernej.skrabec@siol.net>
  */
 
+#include <linux/bitfield.h>
 #include <linux/delay.h>
+#include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/regmap.h>
 
 #include "sun8i_dw_hdmi.h"
 
@@ -121,6 +124,66 @@ static const struct dw_hdmi_phy_config sun50i_h6_phy_config[] = {
 	{ 148500000, 0x8029, 0x0006, 0x0270 },
 	{ 297000000, 0x8039, 0x0005, 0x01ab },
 	{ 594000000, 0x8029, 0x0000, 0x008a },
+	{ ~0UL,	     0x0000, 0x0000, 0x0000}
+};
+
+static const struct dw_hdmi_mpll_config sun50i_h616_mpll_cfg[] = {
+	{
+		27000000, {
+			{ 0x00b3, 0x0003 },
+			{ 0x2153, 0x0003 },
+			{ 0x40f3, 0x0003 },
+		},
+	},  {
+		74250000, {
+			{ 0x0072, 0x0003 },
+			{ 0x2145, 0x0003 },
+			{ 0x4061, 0x0003 },
+		},
+	},  {
+		148500000, {
+			{ 0x0051, 0x0003 },
+			{ 0x214c, 0x0003 },
+			{ 0x4064, 0x0003 },
+		},
+	},  {
+		297000000, {
+			{ 0x0040, 0x0003 },
+			{ 0x3b4c, 0x0003 },
+			{ 0x5a64, 0x0003 },
+		},
+	},  {
+		594000000, {
+			{ 0x1a40, 0x0003 },
+			{ 0x3b4c, 0x0003 },
+			{ 0x5a64, 0x0003 },
+		},
+	}, {
+		~0UL, {
+			{ 0x0000, 0x0000 },
+			{ 0x0000, 0x0000 },
+			{ 0x0000, 0x0000 },
+		},
+	}
+};
+
+static const struct dw_hdmi_curr_ctrl sun50i_h616_cur_ctr[] = {
+	/* pixelclk    bpp8    bpp10   bpp12 */
+	{ 27000000,  { 0x0012, 0x0000, 0x0000 }, },
+	{ 74250000,  { 0x0013, 0x0013, 0x0013 }, },
+	{ 148500000, { 0x0019, 0x0019, 0x0019 }, },
+	{ 297000000, { 0x0019, 0x001b, 0x0019 }, },
+	{ 594000000, { 0x0010, 0x0010, 0x0010 }, },
+	{ ~0UL,      { 0x0000, 0x0000, 0x0000 }, }
+};
+
+static const struct dw_hdmi_phy_config sun50i_h616_phy_config[] = {
+	/*pixelclk   symbol   term   vlev*/
+	{ 27000000,  0x8009, 0x0007, 0x02b0},
+	{ 74250000,  0x8019, 0x0004, 0x0290},
+	{ 148500000, 0x8019, 0x0004, 0x0290},
+	{ 297000000, 0x8039, 0x0004, 0x022b},
+	{ 594000000, 0x8029, 0x0000, 0x008a},
 	{ ~0UL,	     0x0000, 0x0000, 0x0000}
 };
 
@@ -537,7 +600,7 @@ int sun8i_hdmi_phy_init(struct sun8i_hdmi_phy *phy)
 		goto err_disable_clk_bus;
 	}
 
-	if (phy->variant->has_phy_clk) {
+	if (phy->variant->has_phy_clk && !phy->variant->has_clk_provider) {
 		ret = sun8i_phy_clk_create(phy, phy->dev,
 					   phy->variant->has_second_pll);
 		if (ret) {
@@ -595,6 +658,529 @@ static const struct regmap_config sun8i_hdmi_phy_regmap_config = {
 	.name		= "phy"
 };
 
+/* The A733 wrapper is a different block, and reaches a little further. */
+static const struct regmap_config sun60i_a733_hdmi_phy_regmap_config = {
+	.reg_bits	= 32,
+	.val_bits	= 32,
+	.reg_stride	= 4,
+	.max_register	= 0x40,
+	.name		= "phy"
+};
+
+
+/*
+ * The transmit resistance is calibrated from the system controller rather
+ * than from the PHY. Boards carry a precision resistor on the HDMI_REXT pin,
+ * so select that and clear the trim that would otherwise override it.
+ */
+#define SUN60I_A733_SYS_RESCAL_CTRL		0x160
+#define SUN60I_A733_SYS_RESCAL_CTRL_HDMI_SEL	BIT(12)
+#define SUN60I_A733_SYS_RES0_CTRL		0x164
+#define SUN60I_A733_SYS_RES0_CTRL_TRIM		GENMASK(31, 24)
+
+/* One set of values per output colour depth, 8, 10, 12 and 16 bit. */
+struct sun60i_a733_hdmi_phy_mpll {
+	unsigned long mpixelclock;
+	struct {
+		u16 opmode;
+		u16 curr;
+		u16 drvana;
+	} res[4];
+};
+
+static const struct sun60i_a733_hdmi_phy_mpll sun60i_a733_hdmi_phy_mpll[] = {
+	{
+		25175000, {
+			{ 0x0003, 0x0283, 0x0628 },
+			{ 0x1003, 0x0281, 0x0632 },
+			{ 0x2003, 0x02C2, 0x023C },
+			{ 0x3002, 0x1283, 0x0628 },
+		}
+	},
+	{
+		27000000, {
+			{ 0x0003, 0x0283, 0x0628 },
+			{ 0x1003, 0x0281, 0x0632 },
+			{ 0x2003, 0x02C2, 0x023C },
+			{ 0x3002, 0x1283, 0x0628 },
+		}
+	},
+	{
+		33750000, {
+			{ 0x0003, 0x0283, 0x0628 },
+			{ 0x0003, 0x0283, 0x0628 },
+			{ 0x0003, 0x0283, 0x0628 },
+			{ 0x0003, 0x0283, 0x0628 },
+		}
+	},
+	{
+		35500000, {
+			{ 0x0003, 0x0283, 0x0628 },
+			{ 0x0003, 0x0283, 0x0628 },
+			{ 0x0003, 0x0283, 0x0628 },
+			{ 0x0003, 0x0283, 0x0628 },
+		}
+	},
+	{
+		36000000, {
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+		}
+	},
+	{
+		40000000, {
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+		}
+	},
+	{
+		44900000, {
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+			{ 0x0003, 0x0285, 0x0228 },
+		}
+	},
+	{
+		49500000, {
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+		}
+	},
+	{
+		50000000, {
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+		}
+	},
+	{
+		50350000, {
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x1002, 0x1203, 0x0619 },
+			{ 0x2002, 0x1202, 0x021E },
+			{ 0x3001, 0x2183, 0x0614 },
+		}
+	},
+	{
+		54000000, {
+			{ 0x0002, 0x1183, 0x0694 },
+			{ 0x1002, 0x0203, 0x0619 },
+			{ 0x2002, 0x1202, 0x021E },
+			{ 0x3001, 0x2183, 0x0614 },
+		}
+	},
+	{
+		56250000, {
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+		}
+	},
+	{
+		59400000, {
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x1002, 0x1182, 0x0C14 },
+			{ 0x2002, 0x1202, 0x021E },
+			{ 0x3001, 0x2183, 0x0614 },
+		}
+	},
+	{
+		65000000, {
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+		}
+	},
+	{
+		68250000, {
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+		}
+	},
+	{
+		71000000, {
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+			{ 0x0002, 0x1183, 0x0614 },
+		}
+	},
+	{
+		72000000, {
+			{ 0x0002, 0x1142, 0x0214 },
+			{ 0x1002, 0x1182, 0x0219 },
+			{ 0x2001, 0x2141, 0x060F },
+			{ 0x3001, 0x2142, 0x0214 },
+		}
+	},
+	{
+		73250000, {
+			{ 0x0002, 0x1142, 0x0214 },
+			{ 0x0002, 0x1142, 0x0214 },
+			{ 0x0002, 0x1142, 0x0214 },
+			{ 0x0002, 0x1142, 0x0214 },
+		}
+	},
+	{
+		74250000, {
+			{ 0x0002, 0x1142, 0x0214 },
+			{ 0x1009, 0x2203, 0x0619 },
+			{ 0x2001, 0x2141, 0x060F },
+			{ 0x3001, 0x2142, 0x0214 },
+		}
+	},
+	{
+		82500000, {
+			{ 0x0002, 0x1142, 0x0214 },
+			{ 0x1009, 0x2203, 0x0619 },
+			{ 0x2001, 0x2141, 0x060F },
+			{ 0x3001, 0x2142, 0x0214 },
+		}
+	},
+	{
+		90000000, {
+			{ 0x0002, 0x1142, 0x0214 },
+			{ 0x1009, 0x2203, 0x0619 },
+			{ 0x2001, 0x2141, 0x060F },
+			{ 0x3001, 0x2142, 0x0214 },
+		}
+	},
+	{
+		99000000, {
+			{ 0x0001, 0x20C0, 0x060A },
+			{ 0x1009, 0x2203, 0x0619 },
+			{ 0x2001, 0x2100, 0x020F },
+			{ 0x3000, 0x30C0, 0x060A },
+		}
+	},
+	{
+		100700000, {
+			{ 0x0001, 0x20C0, 0x060A },
+			{ 0x1009, 0x2203, 0x0619 },
+			{ 0x2001, 0x2100, 0x020F },
+			{ 0x3000, 0x30C0, 0x060A },
+		}
+	},
+	{
+		108000000, {
+			{ 0x0001, 0x20C0, 0x060A },
+			{ 0x1009, 0x2203, 0x0619 },
+			{ 0x2001, 0x2100, 0x020F },
+			{ 0x3000, 0x30C0, 0x060A },
+		}
+	},
+	{
+		118000000, {
+			{ 0x0001, 0x20C0, 0x060A },
+			{ 0x1009, 0x2182, 0x0219 },
+			{ 0x2001, 0x2100, 0x020F },
+			{ 0x3000, 0x30C0, 0x060A },
+		}
+	},
+	{
+		144000000, {
+			{ 0x0001, 0x2080, 0x020A },
+			{ 0x1009, 0x2182, 0x0219 },
+			{ 0x2008, 0x3141, 0x060F },
+			{ 0x3000, 0x3080, 0x020A },
+		}
+	},
+	{
+		148500000, {
+			{ 0x0001, 0x2080, 0x020A },
+			{ 0x1018, 0x3203, 0x0619 },
+			{ 0x2008, 0x3141, 0x060F },
+			{ 0x3000, 0x3080, 0x020A },
+		}
+	},
+	{
+		165000000, {
+			{ 0x0001, 0x2080, 0x020A },
+			{ 0x1018, 0x3203, 0x0619 },
+			{ 0x2008, 0x3141, 0x060F },
+			{ 0x3000, 0x3080, 0x020A },
+		}
+	},
+	{
+		180000000, {
+			{ 0x0001, 0x2080, 0x020A },
+			{ 0x1018, 0x3203, 0x0619 },
+			{ 0x2008, 0x3141, 0x060F },
+			{ 0x3640, 0x3080, 0x020A },
+		}
+	},
+	{
+		185625000, {
+			{ 0x0000, 0x3040, 0x0605 },
+			{ 0x1018, 0x3203, 0x0619 },
+			{ 0x2008, 0x3141, 0x060F },
+			{ 0x3640, 0x3080, 0x020A },
+		}
+	},
+	{
+		198000000, {
+			{ 0x0000, 0x3040, 0x0605 },
+			{ 0x1018, 0x3203, 0x0619 },
+			{ 0x2008, 0x3100, 0x020F },
+			{ 0x3640, 0x3080, 0x020A },
+		}
+	},
+	{
+		216000000, {
+			{ 0x0000, 0x3040, 0x0605 },
+			{ 0x1018, 0x3203, 0x0619 },
+			{ 0x2008, 0x3100, 0x020F },
+			{ 0x3640, 0x3080, 0x020A },
+		}
+	},
+	{
+		237600000, {
+			{ 0x0000, 0x3040, 0x0605 },
+			{ 0x1018, 0x3182, 0x0219 },
+			{ 0x2648, 0x3100, 0x020F },
+			{ 0x3640, 0x30C0, 0x000A },
+		}
+	},
+	{
+		288000000, {
+			{ 0x0000, 0x3041, 0x0205 },
+			{ 0x1658, 0x3182, 0x0219 },
+			{ 0x2648, 0x3100, 0x020F },
+			{ 0x3640, 0x30C0, 0x000A },
+		}
+	},
+	{
+		297000000, {
+			{ 0x0000, 0x3041, 0x0205 },
+			{ 0x1658, 0x3182, 0x0219 },
+			{ 0x2648, 0x3100, 0x020F },
+			{ 0x3640, 0x30C0, 0x000A },
+		}
+	},
+	{
+		330000000, {
+			{ 0x0000, 0x3041, 0x0205 },
+			{ 0x1658, 0x3182, 0x0219 },
+			{ 0x2648, 0x3100, 0x000F },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{
+		360000000, {
+			{ 0x0640, 0x3041, 0x0205 },
+			{ 0x1658, 0x3182, 0x0219 },
+			{ 0x2648, 0x3100, 0x000F },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{
+		371250000, {
+			{ 0x0640, 0x3041, 0x0205 },
+			{ 0x1658, 0x3182, 0x0219 },
+			{ 0x2648, 0x3100, 0x000F },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{
+		396000000, {
+			{ 0x0640, 0x3041, 0x0205 },
+			{ 0x1658, 0x31C0, 0x0019 },
+			{ 0x2648, 0x3100, 0x000F },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{
+		432000000, {
+			{ 0x0640, 0x3041, 0x0205 },
+			{ 0x1658, 0x31C0, 0x0019 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{
+		495000000, {
+			{ 0x0640, 0x3080, 0x0005 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{
+		505250000, {
+			{ 0x0640, 0x3080, 0x0005 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{
+		552750000, {
+			{ 0x0640, 0x3080, 0x0005 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{
+		594000000, {
+			{ 0x0640, 0x3080, 0x0005 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+			{ 0x0000, 0x0000, 0x0000 },
+		}
+	},
+	{ ~0UL }
+};
+
+struct sun60i_a733_hdmi_phy_drive {
+	unsigned long min_clock;
+	unsigned long max_clock;
+	u16 term;
+	u16 vlev;
+	u16 sym;
+};
+
+static const struct sun60i_a733_hdmi_phy_drive sun60i_a733_hdmi_phy_drive[] = {
+	{  25000000, 165000000, 0x0007, 0x8160, 0x8188 },
+	{ 165000000, 340000000, 0x0004, 0x8040, 0x8e85 },
+	{ 340000000, 600000000, 0x0000, 0x80c0, 0x82f6 },
+};
+
+/*
+ * Pick the closest entry rather than the next one up: the settings describe
+ * the divider chain for that rate, so the neighbour below is usually a much
+ * better fit than the neighbour above.
+ */
+static const struct sun60i_a733_hdmi_phy_mpll *
+sun60i_a733_hdmi_phy_find_mpll(unsigned long rate)
+{
+	const struct sun60i_a733_hdmi_phy_mpll *table = sun60i_a733_hdmi_phy_mpll;
+	const struct sun60i_a733_hdmi_phy_mpll *best = table;
+	unsigned long best_delta = ~0UL;
+
+	for (; table->mpixelclock != ~0UL; table++) {
+		unsigned long delta = table->mpixelclock > rate ?
+				      table->mpixelclock - rate :
+				      rate - table->mpixelclock;
+
+		if (delta < best_delta) {
+			best_delta = delta;
+			best = table;
+		}
+	}
+
+	return best;
+}
+
+static int sun60i_a733_hdmi_phy_config(struct dw_hdmi *hdmi, void *data,
+				       const struct drm_display_info *display,
+				       const struct drm_display_mode *mode)
+{
+	unsigned long clk_rate = mode->crtc_clock * 1000L;
+	const struct sun60i_a733_hdmi_phy_mpll *mpll;
+	const struct sun60i_a733_hdmi_phy_drive *drive = NULL;
+	struct sun8i_hdmi_phy *phy = data;
+	unsigned int i;
+	int ret;
+
+	mpll = sun60i_a733_hdmi_phy_find_mpll(clk_rate);
+
+	for (i = 0; i < ARRAY_SIZE(sun60i_a733_hdmi_phy_drive); i++)
+		if (clk_rate <= sun60i_a733_hdmi_phy_drive[i].max_clock) {
+			drive = &sun60i_a733_hdmi_phy_drive[i];
+			break;
+		}
+	if (!drive)
+		return -EINVAL;
+
+	ret = clk_set_rate(phy->clk_phy, clk_rate);
+	if (ret)
+		return ret;
+
+	dw_hdmi_phy_gen2_txpwron(hdmi, 0);
+	dw_hdmi_phy_gen2_pddq(hdmi, 1);
+
+	/* Leave low power consumption mode before touching the PHY. */
+	dw_hdmi_phy_enable_svsret(hdmi, 0);
+	udelay(5);
+	dw_hdmi_phy_enable_svsret(hdmi, 1);
+
+	dw_hdmi_phy_gen2_reset(hdmi);
+	dw_hdmi_phy_i2c_set_addr(hdmi, I2C_ADDR);
+
+	/* Only 8-bit output is described for now. */
+	dw_hdmi_phy_i2c_write(hdmi, mpll->res[0].opmode, 0x06);
+	dw_hdmi_phy_i2c_write(hdmi, mpll->res[0].curr, 0x10);
+	dw_hdmi_phy_i2c_write(hdmi, mpll->res[0].drvana, 0x11);
+	dw_hdmi_phy_i2c_write(hdmi, drive->term, 0x19);
+	dw_hdmi_phy_i2c_write(hdmi, drive->vlev, 0x0e);
+	dw_hdmi_phy_i2c_write(hdmi, drive->sym, 0x09);
+
+	dw_hdmi_phy_gen2_pddq(hdmi, 0);
+	dw_hdmi_phy_gen2_txpwron(hdmi, 1);
+
+	return 0;
+}
+
+/*
+ * The wrapper around the Synopsys PHY owns the supply pins, the pads and the
+ * clock select. Bring the supplies up, hand the pads to the HDMI block rather
+ * than to the pin controller, and take the transmit clock from the CCU so the
+ * wrapper's own PLL can stay switched off.
+ */
+static void sun60i_a733_hdmi_phy_init(struct sun8i_hdmi_phy *phy)
+{
+	regmap_update_bits(phy->rescal, SUN60I_A733_SYS_RESCAL_CTRL,
+			   SUN60I_A733_SYS_RESCAL_CTRL_HDMI_SEL,
+			   SUN60I_A733_SYS_RESCAL_CTRL_HDMI_SEL);
+	regmap_update_bits(phy->rescal, SUN60I_A733_SYS_RES0_CTRL,
+			   SUN60I_A733_SYS_RES0_CTRL_TRIM, 0);
+
+	regmap_update_bits(phy->regs, SUN60I_A733_HDMI_PHY_CTRL,
+			   SUN60I_A733_HDMI_PHY_CTRL_RESET |
+			   SUN60I_A733_HDMI_PHY_CTRL_PDDQ |
+			   SUN60I_A733_HDMI_PHY_CTRL_TXPWRON |
+			   SUN60I_A733_HDMI_PHY_CTRL_SVSRET |
+			   SUN60I_A733_HDMI_PHY_CTRL_HPDRXSENSE,
+			   SUN60I_A733_HDMI_PHY_CTRL_TXPWRON |
+			   SUN60I_A733_HDMI_PHY_CTRL_HPDRXSENSE);
+
+	regmap_update_bits(phy->regs, SUN60I_A733_HDMI_PHY_PAD,
+			   SUN60I_A733_HDMI_PHY_PAD_GPIO, 0);
+
+	regmap_update_bits(phy->regs, SUN60I_A733_HDMI_PHY_PLL,
+			   SUN60I_A733_HDMI_PHY_PLL_OUT_GATE, 0);
+
+	regmap_update_bits(phy->regs, SUN60I_A733_HDMI_PHY_CLK,
+			   SUN60I_A733_HDMI_PHY_CLK_FROM_CCU, 0);
+}
+
+static void sun60i_a733_hdmi_phy_disable(struct dw_hdmi *hdmi, void *data)
+{
+	dw_hdmi_phy_gen2_txpwron(hdmi, 0);
+	dw_hdmi_phy_gen2_pddq(hdmi, 1);
+}
+
+static const struct dw_hdmi_phy_ops sun60i_a733_hdmi_phy_ops = {
+	.init		= sun60i_a733_hdmi_phy_config,
+	.disable	= sun60i_a733_hdmi_phy_disable,
+	.read_hpd	= dw_hdmi_phy_read_hpd,
+	.update_hpd	= dw_hdmi_phy_update_hpd,
+	.setup_hpd	= dw_hdmi_phy_setup_hpd,
+};
+
 static const struct sun8i_hdmi_phy_variant sun8i_a83t_hdmi_phy = {
 	.phy_ops = &sun8i_a83t_hdmi_phy_ops,
 	.phy_init = &sun8i_hdmi_phy_init_a83t,
@@ -626,6 +1212,22 @@ static const struct sun8i_hdmi_phy_variant sun50i_h6_hdmi_phy = {
 	.phy_init = &sun50i_hdmi_phy_init_h6,
 };
 
+static const struct sun8i_hdmi_phy_variant sun60i_a733_hdmi_phy = {
+	.has_phy_clk = true,
+	.has_clk_provider = true,
+	.has_rescal = true,
+	.regmap_config = &sun60i_a733_hdmi_phy_regmap_config,
+	.phy_ops = &sun60i_a733_hdmi_phy_ops,
+	.phy_init = &sun60i_a733_hdmi_phy_init,
+};
+
+static const struct sun8i_hdmi_phy_variant sun50i_h616_hdmi_phy = {
+	.cur_ctr  = sun50i_h616_cur_ctr,
+	.mpll_cfg = sun50i_h616_mpll_cfg,
+	.phy_cfg  = sun50i_h616_phy_config,
+	.phy_init = &sun50i_hdmi_phy_init_h6,
+};
+
 static const struct of_device_id sun8i_hdmi_phy_of_table[] = {
 	{
 		.compatible = "allwinner,sun8i-a83t-hdmi-phy",
@@ -646,6 +1248,14 @@ static const struct of_device_id sun8i_hdmi_phy_of_table[] = {
 	{
 		.compatible = "allwinner,sun50i-h6-hdmi-phy",
 		.data = &sun50i_h6_hdmi_phy,
+	},
+	{
+		.compatible = "allwinner,sun50i-h616-hdmi-phy",
+		.data = &sun50i_h616_hdmi_phy,
+	},
+	{
+		.compatible = "allwinner,sun60i-a733-hdmi-phy",
+		.data = &sun60i_a733_hdmi_phy,
 	},
 	{ /* sentinel */ }
 };
@@ -676,6 +1286,7 @@ static int sun8i_hdmi_phy_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct sun8i_hdmi_phy *phy;
 	void __iomem *regs;
+	int ret;
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy)
@@ -690,6 +1301,7 @@ static int sun8i_hdmi_phy_probe(struct platform_device *pdev)
 				     "Couldn't map the HDMI PHY registers\n");
 
 	phy->regs = devm_regmap_init_mmio(dev, regs,
+					  phy->variant->regmap_config ?:
 					  &sun8i_hdmi_phy_regmap_config);
 	if (IS_ERR(phy->regs))
 		return dev_err_probe(dev, PTR_ERR(phy->regs),
@@ -717,6 +1329,26 @@ static int sun8i_hdmi_phy_probe(struct platform_device *pdev)
 				return dev_err_probe(dev, PTR_ERR(phy->clk_pll1),
 						     "Could not get pll-1 clock\n");
 		}
+	}
+
+	/*
+	 * Where this PLL clocks the timing controller as well, it has to exist
+	 * before that binds, which is well before the HDMI component does.
+	 */
+	if (phy->variant->has_clk_provider) {
+		ret = sun8i_phy_clk_create(phy, dev,
+					   phy->variant->has_second_pll);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Couldn't create the PHY clock\n");
+	}
+
+	if (phy->variant->has_rescal) {
+		phy->rescal = syscon_regmap_lookup_by_phandle(dev->of_node,
+							      "syscon");
+		if (IS_ERR(phy->rescal))
+			return dev_err_probe(dev, PTR_ERR(phy->rescal),
+					     "Couldn't get the system controller\n");
 	}
 
 	phy->rst_phy = devm_reset_control_get_shared(dev, "phy");

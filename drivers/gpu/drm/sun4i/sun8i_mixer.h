@@ -42,23 +42,24 @@
 #define DE33_CH_BASE				0x1000
 #define DE33_CH_SIZE				0x20000
 
-#define SUN8I_MIXER_BLEND_PIPE_CTL(base)	((base) + 0)
-#define SUN8I_MIXER_BLEND_ATTR_FCOLOR(base, x)	((base) + 0x4 + 0x10 * (x))
-#define SUN8I_MIXER_BLEND_ATTR_INSIZE(base, x)	((base) + 0x8 + 0x10 * (x))
-#define SUN8I_MIXER_BLEND_ATTR_COORD(base, x)	((base) + 0xc + 0x10 * (x))
-#define SUN8I_MIXER_BLEND_ROUTE(base)		((base) + 0x80)
-#define SUN8I_MIXER_BLEND_PREMULTIPLY(base)	((base) + 0x84)
-#define SUN8I_MIXER_BLEND_BKCOLOR(base)		((base) + 0x88)
-#define SUN8I_MIXER_BLEND_OUTSIZE(base)		((base) + 0x8c)
-#define SUN8I_MIXER_BLEND_MODE(base, x)		((base) + 0x90 + 0x04 * (x))
-#define SUN8I_MIXER_BLEND_CK_CTL(base)		((base) + 0xb0)
-#define SUN8I_MIXER_BLEND_CK_CFG(base)		((base) + 0xb4)
-#define SUN8I_MIXER_BLEND_CK_MAX(base, x)	((base) + 0xc0 + 0x04 * (x))
-#define SUN8I_MIXER_BLEND_CK_MIN(base, x)	((base) + 0xe0 + 0x04 * (x))
-#define SUN8I_MIXER_BLEND_OUTCTL(base)		((base) + 0xfc)
-#define SUN50I_MIXER_BLEND_CSC_CTL(base)	((base) + 0x100)
-#define SUN50I_MIXER_BLEND_CSC_COEFF(base, layer, x) \
-	((base) + 0x110 + (layer) * 0x30 +  (x) * 4)
+#define SUN8I_MIXER_FCC				0xaa000
+
+#define SUN8I_MIXER_BLEND_PIPE_CTL		0x0
+#define SUN8I_MIXER_BLEND_ATTR_FCOLOR(x)	(0x4 + 0x10 * (x))
+#define SUN8I_MIXER_BLEND_ATTR_INSIZE(x)	(0x8 + 0x10 * (x))
+#define SUN8I_MIXER_BLEND_ATTR_COORD(x)		(0xc + 0x10 * (x))
+#define SUN8I_MIXER_BLEND_ROUTE			0x80
+#define SUN8I_MIXER_BLEND_PREMULTIPLY		0x84
+#define SUN8I_MIXER_BLEND_BKCOLOR		0x88
+#define SUN8I_MIXER_BLEND_OUTSIZE		0x8c
+#define SUN8I_MIXER_BLEND_MODE(x)		(0x90 + 0x04 * (x))
+#define SUN8I_MIXER_BLEND_CK_CTL		0xb0
+#define SUN8I_MIXER_BLEND_CK_CFG		0xb4
+#define SUN8I_MIXER_BLEND_CK_MAX(x)		(0xc0 + 0x04 * (x))
+#define SUN8I_MIXER_BLEND_CK_MIN(x)		(0xe0 + 0x04 * (x))
+#define SUN8I_MIXER_BLEND_OUTCTL		0xfc
+#define SUN50I_MIXER_BLEND_CSC_CTL		0x100
+#define SUN50I_MIXER_BLEND_CSC_COEFF(layer, x)	(0x110 + (layer) * 0x30 + (x) * 4)
 
 #define SUN8I_MIXER_BLEND_PIPE_CTL_EN_MSK	GENMASK(12, 8)
 #define SUN8I_MIXER_BLEND_PIPE_CTL_EN(pipe)	BIT(8 + pipe)
@@ -66,6 +67,8 @@
 
 /* colors are always in AARRGGBB format */
 #define SUN8I_MIXER_BLEND_COLOR_BLACK		0xff000000
+/* black in AAYYCBCR format for YUV output */
+#define SUN8I_MIXER_BLEND_COLOR_BLACK_YUV	0xff108080
 /* The following numbers are some still unknown magic numbers */
 #define SUN8I_MIXER_BLEND_MODE_DEF		0x03010301
 
@@ -134,7 +137,6 @@
 #define SUN8I_MIXER_LTI_EN			0xa4000
 #define SUN8I_MIXER_PEAK_EN			0xa6000
 #define SUN8I_MIXER_ASE_EN			0xa8000
-#define SUN8I_MIXER_FCC_EN			0xaa000
 #define SUN8I_MIXER_DCSC_EN			0xb0000
 
 #define SUN50I_MIXER_FCE_EN			0x70000
@@ -147,6 +149,8 @@
 #define SUN50I_MIXER_FMT_EN			0xa8000
 #define SUN50I_MIXER_CDC0_EN			0xd0000
 #define SUN50I_MIXER_CDC1_EN			0xd8000
+
+#define MAX_CHANNELS	9
 
 enum {
 	/* First mixer or second mixer with VEP support. */
@@ -163,25 +167,39 @@ enum sun8i_mixer_type {
 	SUN8I_MIXER_DE33,
 };
 
+enum sun8i_scaler_type {
+	SUN8I_SCALER_NONE,
+	SUN8I_SCALER_UI,
+	SUN8I_SCALER_VI_8,
+	SUN8I_SCALER_VI_10,
+	SUN8I_SCALER_VI_ED,
+};
+
+struct sun8i_rdma;
+
 /**
  * struct sun8i_layer_cfg - layer configuration
  * @vi_scaler_num: Number of VI scalers. Used on DE2 and DE3.
- * @scaler_mask: bitmask which tells which channel supports scaling
- *	First, scaler supports for VI channels is defined and after that, scaler
- *	support for UI channels. For example, if mixer has 2 VI channels without
- *	scaler and 2 UI channels with scaler, bitmask would be 0xC.
+ * @scaler_type: Type of supported scaler for each channel.
  * @ccsc: select set of CCSC base addresses from the enumeration above.
  * @de_type: sun8i_mixer_type enum representing the display engine generation.
- * @scaline_yuv: size of a scanline for VI scaler for YUV formats.
+ * @afbc_mask: bitmask of physical channels with an AFBC decompressor.
+ * @scanline_yuv: array of sizes of a scanline for VI scaler for YUV formats.
+ * @scanline_rgb: array of sizes of a scanline for VI scaler for RGB formats.
+ * @scanline_ed: array of sizes of a scanline for VI scaler in edge detection
+ *	mode.
  * @de2_fcc_alpha: use FCC for missing DE2 VI alpha capability
  *	Most DE2 cores has FCC. If number of VI planes is one, enable this.
  */
 struct sun8i_layer_cfg {
 	unsigned int	vi_scaler_num;
-	int		scaler_mask;
+	unsigned int	scaler_type[MAX_CHANNELS];
 	int		ccsc;
 	unsigned int	de_type;
-	unsigned int	scanline_yuv;
+	unsigned int	afbc_mask;
+	unsigned int	scanline_yuv[MAX_CHANNELS];
+	unsigned int	scanline_rgb[MAX_CHANNELS];
+	unsigned int	scanline_ed[MAX_CHANNELS];
 	unsigned int	de2_fcc_alpha : 1;
 };
 
@@ -194,6 +212,8 @@ struct sun8i_layer_cfg {
  * @mod_rate: module clock rate that needs to be set in order to have
  *	a functional block.
  * @map: channel map for DE variants processing YUV separately (DE33)
+ * @has_formatter: mixer has the formatter block, needed for YUV and
+ *	10-bit output
  */
 
 struct sun8i_mixer_cfg {
@@ -202,7 +222,7 @@ struct sun8i_mixer_cfg {
 	int			ui_num;
 	unsigned int		de_type;
 	unsigned long		mod_rate;
-	unsigned int		map[6];
+	unsigned int		has_formatter : 1;
 };
 
 struct sun8i_mixer {
@@ -215,8 +235,15 @@ struct sun8i_mixer {
 	struct clk			*bus_clk;
 	struct clk			*mod_clk;
 
-	struct regmap			*top_regs;
-	struct regmap			*disp_regs;
+	struct device			*planes_dev;
+
+	struct sun8i_rdma		*rdma;
+	struct sun8i_rdma_unit		*global_rdma;
+	struct sun8i_rdma_unit		*blender_rdma;
+	struct sun8i_rdma_unit		*fmt_rdma;
+	u32				global_size;
+	void __iomem			*base;
+	void __iomem			*top;
 };
 
 enum {
@@ -230,8 +257,12 @@ struct sun8i_layer {
 	int				index;
 	int				channel;
 	int				overlay;
-	struct regmap			*regs;
 	const struct sun8i_layer_cfg	*cfg;
+	struct sun8i_rdma_unit		*layer_rdma;
+	struct sun8i_rdma_unit		*afbc_rdma;
+	struct sun8i_rdma_unit		*fcc_rdma;
+	struct sun8i_rdma_unit		*scaler_rdma;
+	struct sun8i_rdma_unit		*csc_rdma;
 };
 
 static inline struct sun8i_layer *
@@ -250,13 +281,6 @@ static inline u32
 sun8i_blender_base(struct sun8i_mixer *mixer)
 {
 	return mixer->cfg->de_type == SUN8I_MIXER_DE3 ? DE3_BLD_BASE : DE2_BLD_BASE;
-}
-
-static inline struct regmap *
-sun8i_blender_regmap(struct sun8i_mixer *mixer)
-{
-	return mixer->cfg->de_type == SUN8I_MIXER_DE33 ?
-		mixer->disp_regs : mixer->engine.regs;
 }
 
 static inline u32

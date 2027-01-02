@@ -168,3 +168,10 @@ config SCSI_UFS_AMD_VERSAL2
 
 	  Select this if you have UFS controller on AMD Versal Gen 2 SoC.
 	  If unsure, say N.
+
+config SCSI_UFS_SUNXI
+	tristate "Allwinner A733 UFS controller"
+	depends on SCSI_UFSHCD_PLATFORM && (ARCH_SUNXI || COMPILE_TEST)
+	depends on RESET_CONTROLLER && NVMEM
+	help
+	  Enable the UFS host and integrated M-PHY on Allwinner A733.

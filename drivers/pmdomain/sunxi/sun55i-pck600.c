@@ -170,7 +170,9 @@ static int sunxi_pck600_probe(struct platform_device *pdev)
 	for (i = 0; i < desc->num_domains; i++) {
 		struct sunxi_pck600_pd *pd = &pck->pds[i];
 		const struct sunxi_pck600_pd_desc *pd_desc = &desc->pd_descs[i];
+		bool powered_off = false;
 
+		pd->pck = pck;
 		pd->genpd.name = pd_desc->name;
 		pd->genpd.power_off = sunxi_pck600_power_off;
 		pd->genpd.power_on = sunxi_pck600_power_on;
@@ -178,7 +180,14 @@ static int sunxi_pck600_probe(struct platform_device *pdev)
 		pd->base = base + PPU_REG_SIZE * i;
 
 		sunxi_pck600_pd_setup(pd, desc);
-		ret = pm_genpd_init(&pd->genpd, NULL, false);
+		/* Firmware can leave switchable domains off at handover. */
+		if (!(pd_desc->flags & GENPD_FLAG_ALWAYS_ON)) {
+			u32 status = readl(pd->base + PPU_PWSR);
+
+			powered_off = FIELD_GET(PPU_PWR_STATUS, status) != PPU_POWER_MODE_ON;
+		}
+
+		ret = pm_genpd_init(&pd->genpd, NULL, powered_off);
 		if (ret) {
 			dev_err_probe(dev, ret, "failed to initialize power domain\n");
 			goto err_remove_pds;

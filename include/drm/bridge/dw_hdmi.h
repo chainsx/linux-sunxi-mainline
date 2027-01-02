@@ -139,6 +139,25 @@ struct dw_hdmi_plat_data {
 	bool ycbcr_420_allowed;
 
 	/*
+	 * Some controller instances use a distinct HDMI_TX_INVID0 video
+	 * mapping code for packed YUV 4:4:4 input, instead of sharing the
+	 * code used for subsampled YUV 4:2:0 at the same color depth.
+	 * Leave this unset unless verified against the specific instance,
+	 * since sharing the code is the long-standing default behavior
+	 * other platforms may depend on.
+	 */
+	bool ycbcr444_alt_vmap;
+
+	/*
+	 * Some controller instances need an extra HDMI_3D_TX_PHY_MSM_CTRL
+	 * write at the highest supported TMDS rate (594 MHz), on top of
+	 * the one hdmi_phy_configure_dwc_hdmi_3d_tx() already does for
+	 * every rate. Leave this unset unless verified against the
+	 * specific instance.
+	 */
+	bool phy_max_tmds_msm_ctrl_quirk;
+
+	/*
 	 * Private data passed to all the .mode_valid() and .configure_phy()
 	 * callback functions.
 	 */
@@ -212,6 +231,7 @@ void dw_hdmi_phy_gen1_reset(struct dw_hdmi *hdmi);
 void dw_hdmi_phy_gen2_pddq(struct dw_hdmi *hdmi, u8 enable);
 void dw_hdmi_phy_gen2_txpwron(struct dw_hdmi *hdmi, u8 enable);
 void dw_hdmi_phy_gen2_reset(struct dw_hdmi *hdmi);
+void dw_hdmi_phy_enable_svsret(struct dw_hdmi *hdmi, u8 enable);
 
 enum drm_connector_status dw_hdmi_phy_read_hpd(struct dw_hdmi *hdmi,
 					       void *data);

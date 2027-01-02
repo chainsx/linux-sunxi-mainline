@@ -7,6 +7,7 @@
 
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/iopoll.h>
 #include <linux/module.h>
@@ -95,6 +96,8 @@ static int ccu_pll_notifier_cb(struct notifier_block *nb,
 		goto out;
 
 	ccu_helper_wait_for_lock(pll->common, pll->lock);
+	if (pll->settle_us)
+		udelay(pll->settle_us);
 
 out:
 	return notifier_from_errno(ret);

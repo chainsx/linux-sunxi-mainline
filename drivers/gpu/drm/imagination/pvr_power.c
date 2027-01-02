@@ -25,6 +25,8 @@
 #include <linux/types.h>
 #include <linux/workqueue.h>
 
+#include <kunit/visibility.h>
+
 #define POWER_SYNC_TIMEOUT_US (1000000) /* 1s */
 
 #define WATCHDOG_TIME_MS (500)
@@ -96,6 +98,8 @@ pvr_power_fw_disable(struct pvr_device *pvr_dev, bool hard_reset, bool rpm_suspe
 
 	if (!hard_reset) {
 		cancel_delayed_work_sync(&pvr_dev->watchdog.work);
+		if (rpm_suspend)
+			cancel_work_sync(&pvr_dev->watchdog.reset_work);
 
 		err = pvr_power_request_idle(pvr_dev);
 		if (err)
@@ -246,10 +250,32 @@ out_requeue:
  *  * 0 on success, or
  *  * -%ENOMEM on out of memory.
  */
+/*
+ * The firmware normally spots a locked-up data master itself and resets the
+ * guilty context. When jobs on a queue time out again and again with nothing
+ * completing and no such notification, it has not, and the whole core has to
+ * be brought back the hard way.
+ */
+static void
+pvr_lockup_reset_worker(struct work_struct *work)
+{
+	struct pvr_device *pvr_dev = container_of(work, struct pvr_device,
+						  watchdog.reset_work);
+
+	if (pvr_dev->lost)
+		return;
+
+	drm_err(from_pvr_device(pvr_dev),
+		"Jobs keep timing out, resetting the GPU\n");
+	pvr_power_reset(pvr_dev, true);
+}
+
 int
 pvr_watchdog_init(struct pvr_device *pvr_dev)
 {
 	INIT_DELAYED_WORK(&pvr_dev->watchdog.work, pvr_watchdog_worker);
+	INIT_WORK(&pvr_dev->watchdog.reset_work, pvr_lockup_reset_worker);
+	atomic_set(&pvr_dev->reset_writers, 0);
 
 	return 0;
 }
@@ -384,6 +410,8 @@ pvr_power_device_suspend(struct device *dev)
 			goto err_drm_dev_exit;
 	}
 
+	pvr_devfreq_suspend(pvr_dev);
+
 	err = pvr_dev->device_data->pwr_ops->power_off(pvr_dev);
 
 err_drm_dev_exit:
@@ -413,6 +441,8 @@ pvr_power_device_resume(struct device *dev)
 		if (err)
 			goto err_power_off;
 	}
+
+	pvr_devfreq_resume(pvr_dev);
 
 	drm_dev_exit(idx);
 
@@ -495,6 +525,22 @@ pvr_power_get_clear(struct pvr_device *pvr_dev)
 }
 
 /**
+ * pvr_reset_should_queue() - Decide if a failed soft reset needs recovery work
+ * @busy: Result of work_busy() for the reset work item.
+ * @reset_writers: Count from &pvr_dev->reset_writers.
+ *
+ * @reset_writers includes the failed soft reset. A value above one means another
+ * reset writer owns or waits for @reset_sem. A running reset work item already
+ * performs a hard reset. Return false in both cases to avoid a second reset.
+ */
+bool
+pvr_reset_should_queue(unsigned int busy, unsigned int reset_writers)
+{
+	return !(busy & WORK_BUSY_RUNNING) && reset_writers == 1;
+}
+EXPORT_SYMBOL_IF_KUNIT(pvr_reset_should_queue);
+
+/**
  * pvr_power_reset() - Reset the GPU
  * @pvr_dev: Device pointer
  * @hard_reset: %true for hard reset, %false for soft reset
@@ -520,7 +566,27 @@ pvr_power_reset(struct pvr_device *pvr_dev, bool hard_reset)
 	 */
 	WARN_ON(pvr_power_get_clear(pvr_dev));
 
-	down_write(&pvr_dev->reset_sem);
+	/* Count this writer before taking reset_sem so failed soft resets can see it. */
+	atomic_inc(&pvr_dev->reset_writers);
+
+	if (!hard_reset) {
+		unsigned int busy;
+		bool queue;
+
+		cancel_work(&pvr_dev->watchdog.reset_work);
+		if (!down_write_trylock(&pvr_dev->reset_sem)) {
+			busy = work_busy(&pvr_dev->watchdog.reset_work);
+			queue = pvr_reset_should_queue(busy,
+						       atomic_read(&pvr_dev->reset_writers));
+			pvr_power_put(pvr_dev);
+			atomic_dec(&pvr_dev->reset_writers);
+			if (queue)
+				schedule_work(&pvr_dev->watchdog.reset_work);
+			return 0;
+		}
+	} else {
+		down_write(&pvr_dev->reset_sem);
+	}
 
 	if (pvr_dev->lost) {
 		err = -EIO;
@@ -546,6 +612,17 @@ pvr_power_reset(struct pvr_device *pvr_dev, bool hard_reset)
 		}
 
 		err = pvr_power_fw_disable(pvr_dev, hard_reset, false);
+		if (err && hard_reset) {
+			/*
+			 * A locked-up core never reports idle. Powering it off
+			 * below resets the whole thing, so carry on.
+			 */
+			drm_warn(from_pvr_device(pvr_dev),
+				 "GPU did not go idle for reset (%d), forcing it off\n",
+				 err);
+			err = 0;
+		}
+
 		if (!err) {
 			if (hard_reset) {
 				WRITE_ONCE(pvr_dev->fw_dev.initialised, false);
@@ -586,6 +663,7 @@ pvr_power_reset(struct pvr_device *pvr_dev, bool hard_reset)
 	enable_irq(pvr_dev->irq);
 
 	up_write(&pvr_dev->reset_sem);
+	atomic_dec(&pvr_dev->reset_writers);
 
 	pvr_power_put(pvr_dev);
 
@@ -602,6 +680,7 @@ err_device_lost:
 
 err_up_write:
 	up_write(&pvr_dev->reset_sem);
+	atomic_dec(&pvr_dev->reset_writers);
 
 	pvr_power_put(pvr_dev);
 
@@ -616,6 +695,7 @@ void
 pvr_watchdog_fini(struct pvr_device *pvr_dev)
 {
 	cancel_delayed_work_sync(&pvr_dev->watchdog.work);
+	cancel_work_sync(&pvr_dev->watchdog.reset_work);
 }
 
 int pvr_power_domains_init(struct pvr_device *pvr_dev)

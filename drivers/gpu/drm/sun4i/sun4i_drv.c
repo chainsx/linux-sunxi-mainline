@@ -208,6 +208,12 @@ static bool sun4i_drv_node_is_tcon_top(struct device_node *node)
 		!!of_match_node(sun8i_tcon_top_of_table, node);
 }
 
+static bool sun4i_drv_node_is_writeback(struct device_node *node)
+{
+	return of_device_is_compatible(node, "allwinner,sun50i-h6-de3-wb") ||
+	       of_device_is_compatible(node, "allwinner,sun50i-h616-de33-wb");
+}
+
 /*
  * The encoder drivers use drm_of_find_possible_crtcs to get upstream
  * crtcs from the device tree using of_graph. For the results to be
@@ -299,6 +305,10 @@ static int sun4i_drv_add_endpoints(struct device *dev,
 				   struct device_node *node)
 {
 	int count = 0;
+
+	/* Writeback is bound after all CRTCs have been registered. */
+	if (sun4i_drv_node_is_writeback(node))
+		return 0;
 
 	/*
 	 * The frontend has been disabled in some of our old device
@@ -405,6 +415,28 @@ static int sun4i_drv_probe(struct platform_device *pdev)
 		count += ret;
 	}
 
+	if (count) {
+		struct device_node *wb;
+
+		for_each_compatible_node(wb, NULL,
+					 "allwinner,sun50i-h6-de3-wb") {
+			if (of_device_is_available(wb)) {
+				component_match_add(&pdev->dev, &match,
+						    component_compare_of, wb);
+				count++;
+			}
+		}
+
+		for_each_compatible_node(wb, NULL,
+					 "allwinner,sun50i-h616-de33-wb") {
+			if (of_device_is_available(wb)) {
+				component_match_add(&pdev->dev, &match,
+						    component_compare_of, wb);
+				count++;
+			}
+		}
+	}
+
 	if (count)
 		return component_master_add_with_match(&pdev->dev,
 						       &sun4i_drv_master_ops,
@@ -440,6 +472,8 @@ static const struct of_device_id sun4i_drv_of_table[] = {
 	{ .compatible = "allwinner,sun20i-d1-display-engine" },
 	{ .compatible = "allwinner,sun50i-a64-display-engine" },
 	{ .compatible = "allwinner,sun50i-h6-display-engine" },
+	{ .compatible = "allwinner,sun50i-h616-display-engine" },
+	{ .compatible = "allwinner,sun60i-a733-display-engine" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, sun4i_drv_of_table);

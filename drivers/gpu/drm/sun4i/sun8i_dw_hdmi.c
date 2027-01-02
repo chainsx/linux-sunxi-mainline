@@ -8,28 +8,140 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 
+#include <drm/drm_atomic_state_helper.h>
 #include <drm/drm_modeset_helper_vtables.h>
 #include <drm/drm_encoder.h>
 #include <drm/drm_of.h>
 
+#include <uapi/linux/media-bus-format.h>
+
+#include "sun4i_crtc.h"
 #include "sun8i_dw_hdmi.h"
 #include "sun8i_tcon_top.h"
+#include "sunxi_engine.h"
 
-static void sun8i_dw_hdmi_encoder_mode_set(struct drm_encoder *encoder,
-					   struct drm_display_mode *mode,
-					   struct drm_display_mode *adj_mode)
+#define bridge_to_sun8i_dw_hdmi(x) \
+	container_of(x, struct sun8i_dw_hdmi, bridge)
+
+static int sun8i_hdmi_enc_attach(struct drm_bridge *bridge,
+				 struct drm_encoder *encoder,
+				 enum drm_bridge_attach_flags flags)
 {
-	struct sun8i_dw_hdmi *hdmi = encoder_to_sun8i_dw_hdmi(encoder);
+	struct sun8i_dw_hdmi *hdmi = bridge_to_sun8i_dw_hdmi(bridge);
 
-	clk_set_rate(hdmi->clk_tmds, mode->crtc_clock * 1000);
+	return drm_bridge_attach(encoder, hdmi->next_bridge,
+				 &hdmi->bridge, flags);
 }
-static const struct drm_encoder_funcs sun8i_dw_hdmi_encoder_funcs = {
-	.destroy = drm_encoder_cleanup,
+
+static int sun8i_hdmi_enc_atomic_check(struct drm_bridge *bridge,
+				       struct drm_bridge_state *bridge_state,
+				       struct drm_crtc_state *crtc_state,
+				       struct drm_connector_state *conn_state)
+{
+	struct sun4i_crtc_state *scrtc_state =
+		drm_crtc_state_to_sun4i_crtc_state(crtc_state);
+
+	switch (conn_state->colorspace) {
+	case DRM_MODE_COLORIMETRY_SMPTE_170M_YCC:
+	case DRM_MODE_COLORIMETRY_XVYCC_601:
+	case DRM_MODE_COLORIMETRY_SYCC_601:
+	case DRM_MODE_COLORIMETRY_OPYCC_601:
+	case DRM_MODE_COLORIMETRY_BT601_YCC:
+		scrtc_state->encoding = DRM_COLOR_YCBCR_BT601;
+		break;
+
+	default:
+	case DRM_MODE_COLORIMETRY_NO_DATA:
+	case DRM_MODE_COLORIMETRY_BT709_YCC:
+	case DRM_MODE_COLORIMETRY_XVYCC_709:
+	case DRM_MODE_COLORIMETRY_RGB_WIDE_FIXED:
+	case DRM_MODE_COLORIMETRY_RGB_WIDE_FLOAT:
+	case DRM_MODE_COLORIMETRY_OPRGB:
+		scrtc_state->encoding = DRM_COLOR_YCBCR_BT709;
+		break;
+
+	case DRM_MODE_COLORIMETRY_BT2020_CYCC:
+	case DRM_MODE_COLORIMETRY_BT2020_YCC:
+	case DRM_MODE_COLORIMETRY_BT2020_RGB:
+	case DRM_MODE_COLORIMETRY_DCI_P3_RGB_D65:
+	case DRM_MODE_COLORIMETRY_DCI_P3_RGB_THEATER:
+		scrtc_state->encoding = DRM_COLOR_YCBCR_BT2020;
+		break;
+	}
+
+	scrtc_state->format = bridge_state->output_bus_cfg.format;
+
+	return 0;
+}
+
+static u32 *
+sun8i_hdmi_enc_get_input_bus_fmts(struct drm_bridge *bridge,
+				  struct drm_bridge_state *bridge_state,
+				  struct drm_crtc_state *crtc_state,
+				  struct drm_connector_state *conn_state,
+				  u32 output_fmt,
+				  unsigned int *num_input_fmts)
+{
+	struct sun4i_crtc *scrtc = drm_crtc_to_sun4i_crtc(crtc_state->crtc);
+	u32 *input_fmt;
+
+	*num_input_fmts = 0;
+
+	if (!sunxi_engine_format_valid(scrtc->engine, output_fmt))
+		return NULL;
+
+	input_fmt = kmalloc_obj(*input_fmt);
+	if (!input_fmt)
+		return NULL;
+
+	*num_input_fmts = 1;
+	*input_fmt = output_fmt;
+
+	return input_fmt;
+}
+
+static const struct drm_bridge_funcs sun8i_hdmi_enc_bridge_funcs = {
+	.attach = sun8i_hdmi_enc_attach,
+	.atomic_check = sun8i_hdmi_enc_atomic_check,
+	.atomic_get_input_bus_fmts = sun8i_hdmi_enc_get_input_bus_fmts,
+	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+	.atomic_create_state = drm_atomic_helper_bridge_create_state,
 };
+
+static void
+sun8i_dw_hdmi_encoder_atomic_mode_set(struct drm_encoder *encoder,
+				      struct drm_crtc_state *crtc_state,
+				      struct drm_connector_state *conn_state)
+{
+	struct sun4i_crtc_state *scrtc_state =
+		drm_crtc_state_to_sun4i_crtc_state(crtc_state);
+	struct sun8i_dw_hdmi *hdmi = encoder_to_sun8i_dw_hdmi(encoder);
+	struct drm_display_mode *mode = &crtc_state->adjusted_mode;
+	unsigned long rate = mode->crtc_clock * 1000UL;
+
+	/*
+	 * The TMDS character rate is derived from the pixel clock: deep
+	 * color multiplies it (10-bit: 5/4), and YUV 4:2:0 halves it
+	 * again since two horizontal samples share one TMDS period.
+	 */
+	switch (scrtc_state->format) {
+	case MEDIA_BUS_FMT_UYYVYY10_0_5X30:
+		rate = rate * 5 / 4 / 2;
+		break;
+	case MEDIA_BUS_FMT_UYYVYY8_0_5X24:
+		rate = rate / 2;
+		break;
+	default:
+		break;
+	}
+
+	clk_set_rate(hdmi->clk_tmds, rate);
+}
 
 static const struct drm_encoder_helper_funcs
 sun8i_dw_hdmi_encoder_helper_funcs = {
-	.mode_set = sun8i_dw_hdmi_encoder_mode_set,
+	.atomic_mode_set = sun8i_dw_hdmi_encoder_atomic_mode_set,
 };
 
 static enum drm_mode_status
@@ -112,9 +224,14 @@ static int sun8i_dw_hdmi_bind(struct device *dev, struct device *master,
 	if (!pdev->dev.of_node)
 		return -ENODEV;
 
-	hdmi = devm_kzalloc(&pdev->dev, sizeof(*hdmi), GFP_KERNEL);
-	if (!hdmi)
-		return -ENOMEM;
+	hdmi = devm_drm_bridge_alloc(&pdev->dev, struct sun8i_dw_hdmi,
+				     bridge, &sun8i_hdmi_enc_bridge_funcs);
+	if (IS_ERR(hdmi))
+		return PTR_ERR(hdmi);
+
+	ret = devm_drm_bridge_add(&pdev->dev, &hdmi->bridge);
+	if (ret)
+		return ret;
 
 	plat_data = &hdmi->plat_data;
 	hdmi->dev = &pdev->dev;
@@ -184,31 +301,53 @@ static int sun8i_dw_hdmi_bind(struct device *dev, struct device *master,
 	if (ret)
 		goto err_disable_clk_tmds;
 
-	drm_encoder_helper_add(encoder, &sun8i_dw_hdmi_encoder_helper_funcs);
-	drm_encoder_init(drm, encoder, &sun8i_dw_hdmi_encoder_funcs,
-			 DRM_MODE_ENCODER_TMDS, NULL);
-
 	plat_data->mode_valid = hdmi->quirks->mode_valid;
 	plat_data->use_drm_infoframe = hdmi->quirks->use_drm_infoframe;
+	plat_data->ycbcr_420_allowed = hdmi->quirks->ycbcr_420_allowed;
+	/*
+	 * The controller shares the same distinct video mapping code for
+	 * packed YUV 4:4:4 across all sun8i variants, even where YUV
+	 * output is never negotiated in practice.
+	 */
+	plat_data->ycbcr444_alt_vmap = true;
+	plat_data->phy_max_tmds_msm_ctrl_quirk = true;
 	sun8i_hdmi_phy_set_ops(hdmi->phy, plat_data);
 
 	platform_set_drvdata(pdev, hdmi);
 
-	hdmi->hdmi = dw_hdmi_bind(pdev, encoder, plat_data);
-
-	/*
-	 * If dw_hdmi_bind() fails we'll never call dw_hdmi_unbind(),
-	 * which would have called the encoder cleanup.  Do it manually.
-	 */
+	hdmi->hdmi = dw_hdmi_probe(pdev, plat_data);
 	if (IS_ERR(hdmi->hdmi)) {
 		ret = PTR_ERR(hdmi->hdmi);
-		goto cleanup_encoder;
+		goto err_deinit_phy;
 	}
+
+	/* dw_hdmi_probe() registered a bridge for our own OF node. */
+	hdmi->next_bridge = of_drm_find_bridge(dev->of_node);
+	if (!hdmi->next_bridge) {
+		ret = -ENODEV;
+		goto err_remove_dw_hdmi;
+	}
+
+	drm_encoder_helper_add(encoder, &sun8i_dw_hdmi_encoder_helper_funcs);
+	ret = drmm_encoder_init(drm, encoder, NULL, DRM_MODE_ENCODER_TMDS, NULL);
+	if (ret)
+		goto err_remove_dw_hdmi;
+
+	/*
+	 * Attach our bridge in front of the dw-hdmi one, so display
+	 * engine constraints participate in bus format negotiation.
+	 * dw-hdmi still creates the connector.
+	 */
+	ret = drm_bridge_attach(encoder, &hdmi->bridge, NULL, 0);
+	if (ret)
+		goto err_remove_dw_hdmi;
 
 	return 0;
 
-cleanup_encoder:
-	drm_encoder_cleanup(encoder);
+err_remove_dw_hdmi:
+	dw_hdmi_remove(hdmi->hdmi);
+err_deinit_phy:
+	sun8i_hdmi_phy_deinit(hdmi->phy);
 err_disable_clk_tmds:
 	clk_disable_unprepare(hdmi->clk_tmds);
 err_assert_ctrl_reset:
@@ -224,7 +363,7 @@ static void sun8i_dw_hdmi_unbind(struct device *dev, struct device *master,
 {
 	struct sun8i_dw_hdmi *hdmi = dev_get_drvdata(dev);
 
-	dw_hdmi_unbind(hdmi->hdmi);
+	dw_hdmi_remove(hdmi->hdmi);
 	sun8i_hdmi_phy_deinit(hdmi->phy);
 	clk_disable_unprepare(hdmi->clk_tmds);
 	reset_control_assert(hdmi->rst_ctrl);
@@ -253,6 +392,7 @@ static const struct sun8i_dw_hdmi_quirks sun8i_a83t_quirks = {
 static const struct sun8i_dw_hdmi_quirks sun50i_h6_quirks = {
 	.mode_valid = sun8i_dw_hdmi_mode_valid_h6,
 	.use_drm_infoframe = true,
+	.ycbcr_420_allowed = true,
 };
 
 static const struct of_device_id sun8i_dw_hdmi_dt_ids[] = {
@@ -262,6 +402,10 @@ static const struct of_device_id sun8i_dw_hdmi_dt_ids[] = {
 	},
 	{
 		.compatible = "allwinner,sun50i-h6-dw-hdmi",
+		.data = &sun50i_h6_quirks,
+	},
+	{
+		.compatible = "allwinner,sun60i-a733-dw-hdmi",
 		.data = &sun50i_h6_quirks,
 	},
 	{ /* sentinel */ },

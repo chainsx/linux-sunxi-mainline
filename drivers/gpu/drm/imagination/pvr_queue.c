@@ -913,6 +913,9 @@ pvr_queue_timedout_job(struct drm_sched_job *s_job)
 
 	drm_sched_start(sched, 0);
 
+	if (++queue->timeout_streak >= 2)
+		schedule_work(&pvr_dev->watchdog.reset_work);
+
 	return DRM_GPU_SCHED_STAT_RESET;
 }
 
@@ -984,6 +987,7 @@ pvr_queue_signal_done_fences(struct pvr_queue *queue)
 			dma_fence_signal(job->done_fence);
 			pvr_job_release_pm_ref(job);
 			atomic_dec(&queue->in_flight_job_count);
+			queue->timeout_streak = 0;
 		}
 	}
 	spin_unlock(&queue->scheduler.job_list_lock);

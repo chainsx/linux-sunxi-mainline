@@ -1031,19 +1031,15 @@ static void hdmi_video_sample(struct dw_hdmi *hdmi)
 		color_format = 0x07;
 		break;
 
-	case MEDIA_BUS_FMT_YUV8_1X24:
 	case MEDIA_BUS_FMT_UYYVYY8_0_5X24:
 		color_format = 0x09;
 		break;
-	case MEDIA_BUS_FMT_YUV10_1X30:
 	case MEDIA_BUS_FMT_UYYVYY10_0_5X30:
 		color_format = 0x0B;
 		break;
-	case MEDIA_BUS_FMT_YUV12_1X36:
 	case MEDIA_BUS_FMT_UYYVYY12_0_5X36:
 		color_format = 0x0D;
 		break;
-	case MEDIA_BUS_FMT_YUV16_1X48:
 	case MEDIA_BUS_FMT_UYYVYY16_0_5X48:
 		color_format = 0x0F;
 		break;
@@ -1056,6 +1052,19 @@ static void hdmi_video_sample(struct dw_hdmi *hdmi)
 		break;
 	case MEDIA_BUS_FMT_UYVY12_1X24:
 		color_format = 0x12;
+		break;
+
+	case MEDIA_BUS_FMT_YUV8_1X24:
+		color_format = hdmi->plat_data->ycbcr444_alt_vmap ? 0x17 : 0x09;
+		break;
+	case MEDIA_BUS_FMT_YUV10_1X30:
+		color_format = hdmi->plat_data->ycbcr444_alt_vmap ? 0x19 : 0x0B;
+		break;
+	case MEDIA_BUS_FMT_YUV12_1X36:
+		color_format = hdmi->plat_data->ycbcr444_alt_vmap ? 0x1B : 0x0D;
+		break;
+	case MEDIA_BUS_FMT_YUV16_1X48:
+		color_format = hdmi->plat_data->ycbcr444_alt_vmap ? 0x1D : 0x0F;
 		break;
 
 	default:
@@ -1446,12 +1455,13 @@ static void dw_hdmi_phy_enable_tmds(struct dw_hdmi *hdmi, u8 enable)
 			 HDMI_PHY_CONF0_ENTMDS_MASK);
 }
 
-static void dw_hdmi_phy_enable_svsret(struct dw_hdmi *hdmi, u8 enable)
+void dw_hdmi_phy_enable_svsret(struct dw_hdmi *hdmi, u8 enable)
 {
 	hdmi_mask_writeb(hdmi, enable, HDMI_PHY_CONF0,
 			 HDMI_PHY_CONF0_SVSRET_OFFSET,
 			 HDMI_PHY_CONF0_SVSRET_MASK);
 }
+EXPORT_SYMBOL_GPL(dw_hdmi_phy_enable_svsret);
 
 void dw_hdmi_phy_gen2_pddq(struct dw_hdmi *hdmi, u8 enable)
 {
@@ -1586,23 +1596,35 @@ static int hdmi_phy_configure_dwc_hdmi_3d_tx(struct dw_hdmi *hdmi,
 		const struct dw_hdmi_plat_data *pdata,
 		unsigned long mpixelclock)
 {
+	unsigned long mtmdsclock = hdmi->hdmi_data.video_mode.mtmdsclock;
 	const struct dw_hdmi_mpll_config *mpll_config = pdata->mpll_cfg;
 	const struct dw_hdmi_curr_ctrl *curr_ctrl = pdata->cur_ctr;
 	const struct dw_hdmi_phy_config *phy_config = pdata->phy_config;
+	int depth;
 
-	/* TOFIX Will need 420 specific PHY configuration tables */
+	switch (hdmi_bus_fmt_color_depth(hdmi->hdmi_data.enc_out_bus_format)) {
+	case 10:
+		depth = DW_HDMI_RES_10;
+		break;
+	case 12:
+		depth = DW_HDMI_RES_12;
+		break;
+	default:
+		depth = DW_HDMI_RES_8;
+		break;
+	}
 
 	/* PLL/MPLL Cfg - always match on final entry */
 	for (; mpll_config->mpixelclock != ~0UL; mpll_config++)
-		if (mpixelclock <= mpll_config->mpixelclock)
+		if (mtmdsclock <= mpll_config->mpixelclock)
 			break;
 
 	for (; curr_ctrl->mpixelclock != ~0UL; curr_ctrl++)
-		if (mpixelclock <= curr_ctrl->mpixelclock)
+		if (mtmdsclock <= curr_ctrl->mpixelclock)
 			break;
 
 	for (; phy_config->mpixelclock != ~0UL; phy_config++)
-		if (mpixelclock <= phy_config->mpixelclock)
+		if (mtmdsclock <= phy_config->mpixelclock)
 			break;
 
 	if (mpll_config->mpixelclock == ~0UL ||
@@ -1610,16 +1632,27 @@ static int hdmi_phy_configure_dwc_hdmi_3d_tx(struct dw_hdmi *hdmi,
 	    phy_config->mpixelclock == ~0UL)
 		return -EINVAL;
 
-	dw_hdmi_phy_i2c_write(hdmi, mpll_config->res[0].cpce,
+	dw_hdmi_phy_i2c_write(hdmi, mpll_config->res[depth].cpce,
 			      HDMI_3D_TX_PHY_CPCE_CTRL);
-	dw_hdmi_phy_i2c_write(hdmi, mpll_config->res[0].gmp,
+	dw_hdmi_phy_i2c_write(hdmi, mpll_config->res[depth].gmp,
 			      HDMI_3D_TX_PHY_GMPCTRL);
-	dw_hdmi_phy_i2c_write(hdmi, curr_ctrl->curr[0],
+	dw_hdmi_phy_i2c_write(hdmi, curr_ctrl->curr[depth],
 			      HDMI_3D_TX_PHY_CURRCTRL);
 
 	dw_hdmi_phy_i2c_write(hdmi, 0, HDMI_3D_TX_PHY_PLLPHBYCTRL);
 	dw_hdmi_phy_i2c_write(hdmi, HDMI_3D_TX_PHY_MSM_CTRL_CKO_SEL_FB_CLK,
 			      HDMI_3D_TX_PHY_MSM_CTRL);
+
+	/*
+	 * At 594 MHz, the highest TMDS rate this PHY supports, some
+	 * instances need the clock select re-asserted together with the
+	 * override bit for it to actually latch.
+	 */
+	if (pdata->phy_max_tmds_msm_ctrl_quirk && mtmdsclock == 594000000UL)
+		dw_hdmi_phy_i2c_write(hdmi,
+				      HDMI_3D_TX_PHY_MSM_CTRL_OVERRIDE |
+				      HDMI_3D_TX_PHY_MSM_CTRL_CKO_SEL_FB_CLK,
+				      HDMI_3D_TX_PHY_MSM_CTRL);
 
 	dw_hdmi_phy_i2c_write(hdmi, phy_config->term, HDMI_3D_TX_PHY_TXTERM);
 	dw_hdmi_phy_i2c_write(hdmi, phy_config->sym_ctr,
@@ -1805,7 +1838,10 @@ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
 		frame.colorspace = HDMI_COLORSPACE_RGB;
 
 	/* Set up colorimetry */
-	if (!hdmi_bus_fmt_is_rgb(hdmi->hdmi_data.enc_out_bus_format)) {
+	if (connector->colorspace_property &&
+	    connector->state->colorspace != DRM_MODE_COLORIMETRY_DEFAULT) {
+		drm_hdmi_avi_infoframe_colorimetry(&frame, connector->state);
+	} else if (!hdmi_bus_fmt_is_rgb(hdmi->hdmi_data.enc_out_bus_format)) {
 		switch (hdmi->hdmi_data.enc_out_encoding) {
 		case V4L2_YCBCR_ENC_601:
 			if (hdmi->hdmi_data.enc_in_encoding == V4L2_YCBCR_ENC_XV601)
@@ -2299,6 +2335,14 @@ static int dw_hdmi_setup(struct dw_hdmi *hdmi,
 	hdmi->hdmi_data.hdcp_enable = 0;
 	hdmi->hdmi_data.video_mode.mdataenablepolarity = true;
 
+	/*
+	 * Mute the sink for the duration of the mode change, so it does
+	 * not attempt to lock onto transitional, not yet fully configured
+	 * timings. Some sinks otherwise fail to detect the new mode at
+	 * all until the cable is unplugged and reconnected.
+	 */
+	hdmi_writeb(hdmi, HDMI_FC_GCP_SET_AVMUTE, HDMI_FC_GCP);
+
 	/* HDMI Initialization Step B.1 */
 	hdmi_av_composer(hdmi, &connector->display_info, mode);
 
@@ -2306,8 +2350,10 @@ static int dw_hdmi_setup(struct dw_hdmi *hdmi,
 	ret = hdmi->phy.ops->init(hdmi, hdmi->phy.data,
 				  &connector->display_info,
 				  &hdmi->previous_mode);
-	if (ret)
+	if (ret) {
+		hdmi_writeb(hdmi, HDMI_FC_GCP_CLEAR_AVMUTE, HDMI_FC_GCP);
 		return ret;
+	}
 	hdmi->phy.enabled = true;
 
 	/* HDMI Initialization Step B.3 */
@@ -2337,6 +2383,13 @@ static int dw_hdmi_setup(struct dw_hdmi *hdmi,
 	hdmi_video_csc(hdmi);
 	hdmi_video_sample(hdmi);
 	hdmi_tx_hdcp_config(hdmi);
+
+	/*
+	 * Give the sink time to lock onto the now fully configured timing
+	 * before unmuting.
+	 */
+	msleep(100);
+	hdmi_writeb(hdmi, HDMI_FC_GCP_CLEAR_AVMUTE, HDMI_FC_GCP);
 
 	dw_hdmi_clear_overflow(hdmi);
 
@@ -2609,8 +2662,12 @@ static int dw_hdmi_connector_create(struct dw_hdmi *hdmi)
 
 	drm_connector_attach_max_bpc_property(connector, 8, 16);
 
-	if (hdmi->version >= 0x200a && hdmi->plat_data->use_drm_infoframe)
+	if (hdmi->version >= 0x200a && hdmi->plat_data->use_drm_infoframe) {
 		drm_connector_attach_hdr_output_metadata_property(connector);
+
+		if (!drm_mode_create_hdmi_colorspace_property(connector, 0))
+			drm_connector_attach_colorspace_property(connector);
+	}
 
 	drm_connector_attach_encoder(connector, hdmi->bridge.encoder);
 

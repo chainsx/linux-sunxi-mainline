@@ -75,6 +75,20 @@ properties:
   resets:
     minItems: 1
 
+  snps,keep-roothub-ports-powered:
+    description:
+      Do not clear the PORT_POWER bit of the xHCI root hub ports when
+      switching the DWC3 to host mode. Needed on platforms where VBUS is
+      provided by an always-on external supply and the xHCI does not
+      re-assert PP after its reset.
+    type: boolean
+
+  snps,phy-soft-reset-after-csftrst:
+    description:
+      Pulse GUSB2PHYCFG.PHYSOFTRST after core soft reset in host mode
+      to phase-align the UTMI clock with the external USB2 PHY.
+    type: boolean
+
 unevaluatedProperties: false
 
 required:

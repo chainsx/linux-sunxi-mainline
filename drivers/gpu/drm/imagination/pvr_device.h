@@ -5,6 +5,7 @@
 #define PVR_DEVICE_H
 
 #include "pvr_ccb.h"
+#include "pvr_devfreq.h"
 #include "pvr_device_info.h"
 #include "pvr_fw.h"
 #include "pvr_rogue_fwif_stream.h"
@@ -14,6 +15,7 @@
 #include <drm/drm_file.h>
 #include <drm/drm_mm.h>
 
+#include <linux/atomic.h>
 #include <linux/bits.h>
 #include <linux/compiler_attributes.h>
 #include <linux/compiler_types.h>
@@ -173,6 +175,9 @@ struct pvr_device {
 	/** @pwrseq: Pointer to a power sequencer, if one is used. */
 	struct pwrseq_desc *pwrseq;
 
+	/** @devfreq: Frequency scaling state. */
+	struct pvr_devfreq devfreq;
+
 	/** @irq: IRQ number. */
 	int irq;
 
@@ -256,6 +261,12 @@ struct pvr_device {
 		 * KCCB has been stalled for.
 		 */
 		u32 kccb_stall_count;
+
+		/**
+		 * @watchdog.reset_work: Hard reset requested by a queue whose
+		 * jobs keep timing out without the firmware noticing.
+		 */
+		struct work_struct reset_work;
 	} watchdog;
 
 	/**
@@ -324,6 +335,12 @@ struct pvr_device {
 	 * be returned if it is set.
 	 */
 	struct rw_semaphore reset_sem;
+
+	/**
+	 * @reset_writers: Number of reset writers that own or wait for
+	 * @reset_sem. A failed soft reset counts itself until it gives up.
+	 */
+	atomic_t reset_writers;
 
 	/** @sched_wq: Workqueue for schedulers. */
 	struct workqueue_struct *sched_wq;

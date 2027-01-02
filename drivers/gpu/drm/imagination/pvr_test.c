@@ -2,11 +2,13 @@
 /* Copyright (c) 2025 Imagination Technologies Ltd. */
 
 #include "pvr_device.h"
+#include "pvr_power.h"
 
 #include <linux/errno.h>
 #include <linux/stddef.h>
 #include <linux/string.h>
 #include <linux/types.h>
+#include <linux/workqueue.h>
 
 #include <kunit/test.h>
 #include <kunit/visibility.h>
@@ -56,8 +58,25 @@ static void decode_gpuid_string(struct kunit *test)
 #undef GPUID_TEST_CASE
 }
 
+static void soft_reset_fallback_coalesces_with_hard_reset(struct kunit *test)
+{
+	/* No other writer: keep recovery pending after a failed trylock. */
+	KUNIT_EXPECT_TRUE(test, pvr_reset_should_queue(0, 1));
+
+	/* A reset work item is already running a hard reset. */
+	KUNIT_EXPECT_FALSE(test,
+			   pvr_reset_should_queue(WORK_BUSY_RUNNING, 2));
+
+	/* The watchdog owns reset_sem in a hard reset. */
+	KUNIT_EXPECT_FALSE(test, pvr_reset_should_queue(0, 2));
+
+	/* Another hard reset waits behind reset_sem. */
+	KUNIT_EXPECT_FALSE(test, pvr_reset_should_queue(0, 3));
+}
+
 static struct kunit_case pvr_tests_cases[] = {
 	KUNIT_CASE(decode_gpuid_string),
+	KUNIT_CASE(soft_reset_fallback_coalesces_with_hard_reset),
 	{},
 };
 

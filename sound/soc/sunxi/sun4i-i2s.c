@@ -1528,7 +1528,7 @@ static int sun4i_i2s_probe(struct platform_device *pdev)
 	struct sun4i_i2s *i2s;
 	struct resource *res;
 	void __iomem *regs;
-	int irq, ret;
+	int ret;
 
 	i2s = devm_kzalloc(&pdev->dev, sizeof(*i2s), GFP_KERNEL);
 	if (!i2s)
@@ -1539,9 +1539,12 @@ static int sun4i_i2s_probe(struct platform_device *pdev)
 	if (IS_ERR(regs))
 		return PTR_ERR(regs);
 
-	irq = platform_get_irq(pdev, 0);
-	if (irq < 0)
-		return irq;
+	/* DMA drives the FIFO. A733 HDMI has no dedicated I2S IRQ. */
+	if (!of_device_is_compatible(pdev->dev.of_node, "allwinner,sun60i-a733-i2s")) {
+		ret = platform_get_irq(pdev, 0);
+		if (ret < 0)
+			return ret;
+	}
 
 	i2s->variant = of_device_get_match_data(&pdev->dev);
 	if (!i2s->variant) {
@@ -1668,6 +1671,10 @@ static const struct of_device_id sun4i_i2s_match[] = {
 	{
 		.compatible = "allwinner,sun50i-r329-i2s",
 		.data = &sun50i_r329_i2s_quirks,
+	},
+	{
+		.compatible = "allwinner,sun60i-a733-i2s",
+		.data = &sun50i_h6_i2s_quirks,
 	},
 	{}
 };

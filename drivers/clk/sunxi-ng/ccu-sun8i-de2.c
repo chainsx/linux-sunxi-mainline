@@ -9,6 +9,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/regmap.h>
 #include <linux/reset.h>
 
 #include "ccu_common.h"
@@ -36,6 +37,38 @@ static SUNXI_CCU_GATE(wb_clk,		"wb",		"wb-div",
 static SUNXI_CCU_GATE(rot_clk,		"rot",		"rot-div",
 		      0x00, BIT(3), CLK_SET_RATE_PARENT);
 
+static SUNXI_CCU_GATE(mixer0_h616_clk,	"mixer0",	"de",
+		      0x04, BIT(0), CLK_SET_RATE_PARENT);
+static SUNXI_CCU_GATE(mixer1_h616_clk,	"mixer1",	"de",
+		      0x04, BIT(1), CLK_SET_RATE_PARENT);
+static SUNXI_CCU_GATE(wb_h616_clk,	"wb",		"de",
+		      0x04, BIT(4), CLK_SET_RATE_PARENT);
+
+/*
+ * Later SoCs name their display clocks after the engine instance, so take
+ * the parents from the device tree rather than by a fixed name.
+ */
+static const struct clk_parent_data sun60i_a733_de_mod[] = {
+	{ .fw_name = "mod" },
+};
+
+static const struct clk_parent_data sun60i_a733_de_bus[] = {
+	{ .fw_name = "bus" },
+};
+
+/*
+ * This generation spaces the per-core bits four apart rather than one, so
+ * the mixers land on 0, 4, 8 and 12 and the writeback on 16.
+ */
+static SUNXI_CCU_GATE_DATA(mixer0_a733_clk, "mixer0", sun60i_a733_de_mod,
+			   0x04, BIT(0), CLK_SET_RATE_PARENT);
+static SUNXI_CCU_GATE_DATA(mixer1_a733_clk, "mixer1", sun60i_a733_de_mod,
+			   0x04, BIT(4), CLK_SET_RATE_PARENT);
+static SUNXI_CCU_GATE_DATA(wb_a733_clk, "wb", sun60i_a733_de_mod,
+			   0x04, BIT(16), CLK_SET_RATE_PARENT);
+static SUNXI_CCU_GATE_DATA(bus_mixer0_a733_clk, "bus-mixer0",
+			   sun60i_a733_de_bus, 0x08, BIT(0), 0);
+
 static SUNXI_CCU_M(mixer0_div_clk, "mixer0-div", "de", 0x0c, 0, 4,
 		   CLK_SET_RATE_PARENT);
 static SUNXI_CCU_M(mixer1_div_clk, "mixer1-div", "de", 0x0c, 4, 4,
@@ -53,6 +86,9 @@ static SUNXI_CCU_M(wb_div_a83_clk, "wb-div", "pll-de", 0x0c, 8, 4,
 		   CLK_SET_RATE_PARENT);
 static SUNXI_CCU_M(rot_div_a83_clk, "rot-div", "pll-de", 0x0c, 0x0c, 4,
 		   CLK_SET_RATE_PARENT);
+
+static SUNXI_CCU_GATE(bus_mixer0_h616_clk, "bus-mixer0", "bus-de",
+		      0x08, BIT(0), 0);
 
 static struct ccu_common *sun8i_de2_ccu_clks[] = {
 	&mixer0_clk.common,
@@ -74,6 +110,12 @@ static struct ccu_common *sun8i_de2_ccu_clks[] = {
 	&mixer1_div_a83_clk.common,
 	&wb_div_a83_clk.common,
 	&rot_div_a83_clk.common,
+
+	&mixer0_h616_clk.common,
+	&mixer1_h616_clk.common,
+	&wb_h616_clk.common,
+
+	&bus_mixer0_h616_clk.common
 };
 
 static struct clk_hw_onecell_data sun8i_a83t_de2_hw_clks = {
@@ -147,6 +189,34 @@ static struct clk_hw_onecell_data sun50i_a64_de2_hw_clks = {
 	.num	= CLK_NUMBER_WITH_ROT,
 };
 
+static struct clk_hw_onecell_data sun60i_a733_de33_hw_clks = {
+	.hws	= {
+		[CLK_MIXER0]		= &mixer0_a733_clk.common.hw,
+		[CLK_MIXER1]		= &mixer1_a733_clk.common.hw,
+		[CLK_WB]		= &wb_a733_clk.common.hw,
+
+		[CLK_BUS_MIXER0]	= &bus_mixer0_a733_clk.common.hw,
+	},
+	.num	= CLK_NUMBER_WITHOUT_ROT,
+};
+
+static const struct ccu_reset_map sun60i_a733_de33_resets[] = {
+	[RST_MIXER0]	= { 0x00, BIT(0) },
+	[RST_MIXER1]	= { 0x00, BIT(4) },
+	[RST_WB]	= { 0x00, BIT(16) },
+};
+
+static struct clk_hw_onecell_data sun50i_h616_de33_hw_clks = {
+	.hws	= {
+		[CLK_MIXER0]		= &mixer0_h616_clk.common.hw,
+		[CLK_MIXER1]		= &mixer1_h616_clk.common.hw,
+		[CLK_WB]		= &wb_h616_clk.common.hw,
+
+		[CLK_BUS_MIXER0]	= &bus_mixer0_h616_clk.common.hw,
+	},
+	.num	= CLK_NUMBER_WITHOUT_ROT,
+};
+
 static const struct ccu_reset_map sun8i_a83t_de2_resets[] = {
 	[RST_MIXER0]	= { 0x08, BIT(0) },
 	/*
@@ -178,6 +248,12 @@ static const struct ccu_reset_map sun50i_h5_de2_resets[] = {
 	[RST_MIXER0]	= { 0x08, BIT(0) },
 	[RST_MIXER1]	= { 0x08, BIT(1) },
 	[RST_WB]	= { 0x08, BIT(2) },
+};
+
+static const struct ccu_reset_map sun50i_h616_de33_resets[] = {
+	[RST_MIXER0]	= { 0x00, BIT(0) },
+	[RST_MIXER1]	= { 0x00, BIT(1) },
+	[RST_WB]	= { 0x00, BIT(4) },
 };
 
 static const struct sunxi_ccu_desc sun8i_a83t_de2_clk_desc = {
@@ -240,14 +316,72 @@ static const struct sunxi_ccu_desc sun50i_h5_de2_clk_desc = {
 	.num_resets	= ARRAY_SIZE(sun50i_h5_de2_resets),
 };
 
+static struct ccu_common *sun60i_a733_de33_ccu_clks[] = {
+	&mixer0_a733_clk.common,
+	&mixer1_a733_clk.common,
+	&wb_a733_clk.common,
+	&bus_mixer0_a733_clk.common,
+};
+
+static const struct sunxi_ccu_desc sun60i_a733_de33_clk_desc = {
+	.ccu_clks	= sun60i_a733_de33_ccu_clks,
+	.num_ccu_clks	= ARRAY_SIZE(sun60i_a733_de33_ccu_clks),
+
+	.hw_clks	= &sun60i_a733_de33_hw_clks,
+
+	.resets		= sun60i_a733_de33_resets,
+	.num_resets	= ARRAY_SIZE(sun60i_a733_de33_resets),
+};
+
 static const struct sunxi_ccu_desc sun50i_h616_de33_clk_desc = {
 	.ccu_clks	= sun8i_de2_ccu_clks,
 	.num_ccu_clks	= ARRAY_SIZE(sun8i_de2_ccu_clks),
 
-	.hw_clks	= &sun8i_h3_de2_hw_clks,
+	.hw_clks	= &sun50i_h616_de33_hw_clks,
 
-	.resets		= sun50i_h5_de2_resets,
-	.num_resets	= ARRAY_SIZE(sun50i_h5_de2_resets),
+	.resets		= sun50i_h616_de33_resets,
+	.num_resets	= ARRAY_SIZE(sun50i_h616_de33_resets),
+};
+
+/*
+ * Add a regmap for the DE33 plane and writeback drivers to access
+ * routing registers.
+ * Only these registers are allowed to be written, to prevent
+ * overriding clock and reset configuration.
+ */
+
+#define SUN50I_DE33_RTWB_MUX_REG 0x20
+#define SUN50I_DE33_CHN2CORE_REG 0x24
+/*
+ * The routing block grew on later parts: the writeback source, the two
+ * channel muxes and the per-display port muxes each moved up a register.
+ */
+#define SUN50I_DE33_LAST_MUX_REG 0x34
+
+#define SUN60I_A733_DE_MBUS_REG		0x08
+#define SUN60I_A733_DE_MBUS_DEASSERT	BIT(4)
+#define SUN60I_A733_DE2TCON_MUX_REG	0x10
+#define SUN60I_A733_DE2TCON_DISP0_MSK	GENMASK(3, 0)
+#define SUN60I_A733_DE2TCON_TV0		4
+
+static const struct regmap_range sun8i_de2_ccu_regmap_accessible_ranges[] = {
+	regmap_reg_range(SUN50I_DE33_RTWB_MUX_REG, SUN50I_DE33_LAST_MUX_REG),
+};
+
+static const struct regmap_access_table sun8i_de2_ccu_regmap_accessible_table = {
+	.yes_ranges = sun8i_de2_ccu_regmap_accessible_ranges,
+	.n_yes_ranges = ARRAY_SIZE(sun8i_de2_ccu_regmap_accessible_ranges),
+};
+
+static const struct regmap_config sun8i_de2_ccu_regmap_config = {
+	.reg_bits	= 32,
+	.val_bits	= 32,
+	.reg_stride	= 4,
+	.max_register	= SUN50I_DE33_LAST_MUX_REG,
+
+	/* other devices have no business accessing other registers */
+	.wr_table	= &sun8i_de2_ccu_regmap_accessible_table,
+	.rd_table	= &sun8i_de2_ccu_regmap_accessible_table,
 };
 
 static int sunxi_de2_clk_probe(struct platform_device *pdev)
@@ -302,14 +436,45 @@ static int sunxi_de2_clk_probe(struct platform_device *pdev)
 		goto err_disable_mod_clk;
 	}
 
-	/*
-	 * The DE33 requires these additional (unknown) registers set
-	 * during initialisation.
-	 */
 	if (of_device_is_compatible(pdev->dev.of_node,
 				    "allwinner,sun50i-h616-de33-clk")) {
-		writel(0, reg + 0x24);
-		writel(0x0000a980, reg + 0x28);
+		/*
+		 * The DE33 requires these additional plane mapping registers
+		 * set during initialisation.
+		 */
+		writel(0, reg + SUN50I_DE33_CHN2CORE_REG);
+		writel(0x0000a980, reg + SUN50I_DE33_CHN2CORE_REG + 4);
+	}
+
+	if (of_device_is_compatible(pdev->dev.of_node,
+				    "allwinner,sun60i-a733-de33-clk")) {
+		/*
+		 * This generation holds the memory bus in reset until asked
+		 * otherwise, and the engine cannot reach memory until then.
+		 */
+		writel(readl(reg + SUN60I_A733_DE_MBUS_REG) |
+		       SUN60I_A733_DE_MBUS_DEASSERT,
+		       reg + SUN60I_A733_DE_MBUS_REG);
+
+		/* Route display 0 (mixer0) to TCON_TV0 for HDMI output. */
+		writel((readl(reg + SUN60I_A733_DE2TCON_MUX_REG) &
+			~SUN60I_A733_DE2TCON_DISP0_MSK) |
+		       SUN60I_A733_DE2TCON_TV0,
+		       reg + SUN60I_A733_DE2TCON_MUX_REG);
+	}
+
+	if (of_device_is_compatible(pdev->dev.of_node,
+				    "allwinner,sun50i-h616-de33-clk") ||
+	    of_device_is_compatible(pdev->dev.of_node,
+				    "allwinner,sun60i-a733-de33-clk")) {
+		struct regmap *regmap;
+
+		regmap = devm_regmap_init_mmio(&pdev->dev, reg,
+					       &sun8i_de2_ccu_regmap_config);
+		if (IS_ERR(regmap)) {
+			ret = PTR_ERR(regmap);
+			goto err_assert_reset;
+		}
 	}
 
 	ret = devm_sunxi_ccu_probe(&pdev->dev, reg, ccu_desc);
@@ -359,6 +524,10 @@ static const struct of_device_id sunxi_de2_clk_ids[] = {
 	{
 		.compatible = "allwinner,sun50i-h616-de33-clk",
 		.data = &sun50i_h616_de33_clk_desc,
+	},
+	{
+		.compatible = "allwinner,sun60i-a733-de33-clk",
+		.data = &sun60i_a733_de33_clk_desc,
 	},
 	{ }
 };

@@ -306,8 +306,55 @@ static SUNXI_CCU_GATE_FW(hosc_serdes0_clk, "hosc-serdes0", "hosc",
 		      DCXO_GATING_REG, BIT(4), 0);
 static SUNXI_CCU_GATE_FW(hosc_hdmi_clk, "hosc-hdmi", "hosc",
 		      DCXO_GATING_REG, BIT(1), 0);
-static SUNXI_CCU_GATE_FW(hosc_ufs_clk, "hosc-ufs", "hosc",
-		      DCXO_GATING_REG, BIT(0), 0);
+/* A733 also gates the reference clock at the UFS device pin. */
+#define DCXO_WP_REG		0x15c
+#define DCXO_WP_KEY		0x16aa
+#define DCXO_UFS_REQ_DISABLE	BIT(31)
+#define DCXO_UFS_GATE		BIT(0)
+
+static int sun60i_ufs_ref_enable(struct clk_hw *hw)
+{
+	struct ccu_common *common = hw_to_ccu_common(hw);
+	void __iomem *base = common->base;
+	unsigned long flags;
+	u32 val;
+
+	spin_lock_irqsave(common->lock, flags);
+	val = readl(base + DCXO_WP_REG) & GENMASK(31, 16);
+	writel(val | DCXO_WP_KEY, base + DCXO_WP_REG);
+	val = readl(base + DCXO_GATING_REG);
+	writel(val | DCXO_UFS_GATE, base + DCXO_GATING_REG);
+	val = readl(base + DCXO_CTRL_REG);
+	writel(val & ~DCXO_UFS_REQ_DISABLE, base + DCXO_CTRL_REG);
+	val = readl(base + DCXO_CTRL_REG);
+	spin_unlock_irqrestore(common->lock, flags);
+
+	return (val & DCXO_UFS_REQ_DISABLE) ? -EIO : 0;
+}
+
+static void sun60i_ufs_ref_disable(struct clk_hw *hw)
+{
+	ccu_gate_helper_disable(hw_to_ccu_common(hw), DCXO_UFS_GATE);
+}
+
+static int sun60i_ufs_ref_is_enabled(struct clk_hw *hw)
+{
+	struct ccu_common *common = hw_to_ccu_common(hw);
+
+	return !(readl(common->base + DCXO_CTRL_REG) & DCXO_UFS_REQ_DISABLE) &&
+		ccu_gate_helper_is_enabled(common, DCXO_UFS_GATE);
+}
+
+static const struct clk_ops sun60i_ufs_ref_ops = {
+	.enable = sun60i_ufs_ref_enable,
+	.disable = sun60i_ufs_ref_disable,
+	.is_enabled = sun60i_ufs_ref_is_enabled,
+};
+
+static struct ccu_common hosc_ufs_clk = {
+	.reg = DCXO_GATING_REG,
+	.hw.init = CLK_HW_INIT_FW_NAME("hosc-ufs", "hosc", &sun60i_ufs_ref_ops, 0),
+};
 
 static struct ccu_common *sun6i_rtc_ccu_clks[] = {
 	&iosc_clk,
@@ -321,7 +368,7 @@ static struct ccu_common *sun6i_rtc_ccu_clks[] = {
 	&hosc_serdes1_clk.common,
 	&hosc_serdes0_clk.common,
 	&hosc_hdmi_clk.common,
-	&hosc_ufs_clk.common,
+	&hosc_ufs_clk,
 };
 
 static struct clk_hw_onecell_data sun6i_rtc_ccu_hw_clks = {
@@ -335,7 +382,7 @@ static struct clk_hw_onecell_data sun6i_rtc_ccu_hw_clks = {
 		[CLK_OSC24M_32K]	= &osc24M_32k_clk.common.hw,
 		[CLK_RTC_32K]		= &rtc_32k_clk.common.hw,
 		[CLK_OSC24M_32K_DIV]	= &osc24M_32k_div_clk.hw,
-		[CLK_HOSC_UFS]		= &hosc_ufs_clk.common.hw,
+		[CLK_HOSC_UFS]		= &hosc_ufs_clk.hw,
 		[CLK_HOSC_HDMI]		= &hosc_hdmi_clk.common.hw,
 		[CLK_HOSC_SERDES0]	= &hosc_serdes0_clk.common.hw,
 		[CLK_HOSC_SERDES1]	= &hosc_serdes1_clk.common.hw,

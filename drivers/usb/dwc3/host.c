@@ -136,10 +136,14 @@ int dwc3_host_init(struct dwc3 *dwc)
 	int			prop_idx = 0;
 
 	/*
-	 * Some platforms need to power off all Root hub ports immediately after DWC3 set to host
-	 * mode to avoid VBUS glitch happen when xhci get reset later.
+	 * Some platforms need to power off all Root hub ports immediately after
+	 * DWC3 set to host mode to avoid a VBUS glitch when xhci gets reset.
+	 * On the A733 the VBUS is supplied by an always-on external switch and
+	 * clearing PP here is never undone by the xHCI: the on-board hub keeps
+	 * its D+ pull-up (CCS=1) but the port is never powered (PP=0/PED=0).
 	 */
-	dwc3_power_off_all_roothub_ports(dwc);
+	if (!dwc->keep_roothub_ports_powered)
+		dwc3_power_off_all_roothub_ports(dwc);
 
 	irq = dwc3_host_get_irq(dwc);
 	if (irq < 0)
@@ -173,6 +177,9 @@ int dwc3_host_init(struct dwc3 *dwc)
 
 	if (dwc->usb2_lpm_disable)
 		props[prop_idx++] = PROPERTY_ENTRY_BOOL("usb2-lpm-disable");
+
+	if (device_property_read_bool(dwc->dev, "xhci-w1c-port-change-quirk"))
+		props[prop_idx++] = PROPERTY_ENTRY_BOOL("xhci-w1c-port-change-quirk");
 
 	/**
 	 * WORKAROUND: dwc3 revisions <=3.00a have a limitation

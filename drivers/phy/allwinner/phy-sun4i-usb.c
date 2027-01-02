@@ -20,6 +20,7 @@
 #include <linux/io.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
+#include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
@@ -28,6 +29,7 @@
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/regulator/consumer.h>
+#include <linux/regmap.h>
 #include <linux/reset.h>
 #include <linux/spinlock.h>
 #include <linux/usb/of.h>
@@ -81,6 +83,16 @@
 #define PHY_CTL_SIDDQ			BIT(3)
 #define PHY_CTL_H3_SIDDQ		BIT(1)
 
+/* A733 USB2 PHY of the DWC3 (U2P0 at 0x06b00000) */
+#define U2P0_TUNE_REG			0x18
+#define U2P0_TUNE_VALUE			0x143338d6
+#define U2P0_PHYCTL_OTG_DISABLE		BIT(10)
+#define U2P0_RESCAL_CTRL_REG		0x160
+#define U2P0_RESCAL_CTRL_MASK		(BIT(0) | BIT(10))
+#define U2P0_RESCAL_CTRL_TRIM_SEL	BIT(10)
+#define U2P0_RES1_CTRL_REG		0x168
+#define U2P0_RES1_TRIM_MASK		GENMASK(15, 8)
+
 /* A83T specific control bits for PHY2 HSIC */
 #define SUNXI_EHCI_HS_FORCE		BIT(20)
 #define SUNXI_HSIC_CONNECT_DET		BIT(17)
@@ -105,7 +117,11 @@ struct sun4i_usb_phy_cfg {
 	bool phy0_dual_route;
 	bool needs_phy2_siddq;
 	bool siddq_in_base;
+	bool siddq_before_reset;
+	bool needs_otg_bus_clk;
 	bool poll_vbusen;
+	bool has_u2p0_calibration;
+	bool skip_u2p0_passby;
 	int missing_phys;
 };
 
@@ -115,6 +131,9 @@ struct sun4i_usb_phy_data {
 	enum usb_dr_mode dr_mode;
 	spinlock_t reg_lock; /* guard access to phyctl reg */
 	int num_phys;
+	struct regmap *syscon;
+	u32 u2p0_rescal;
+	u32 u2p0_res1;
 	struct sun4i_usb_phy {
 		struct phy *phy;
 		void __iomem *pmu;
@@ -253,12 +272,108 @@ static void sun4i_usb_phy_passby(struct sun4i_usb_phy *phy, int enable)
 	writel(reg_value, phy->pmu);
 }
 
+static void sun4i_usb_phy_clear_hci_phy_ctl(struct sun4i_usb_phy *phy)
+{
+	struct sun4i_usb_phy_data *data = to_sun4i_usb_phy_data(phy);
+	u32 val;
+
+	if (!phy->pmu || !data->cfg->hci_phy_ctl_clear)
+		return;
+
+	val = readl(phy->pmu + REG_HCI_PHY_CTL);
+	val &= ~data->cfg->hci_phy_ctl_clear;
+	writel(val, phy->pmu + REG_HCI_PHY_CTL);
+}
+
 static int sun4i_usb_phy_init(struct phy *_phy)
 {
 	struct sun4i_usb_phy *phy = phy_get_drvdata(_phy);
 	struct sun4i_usb_phy_data *data = to_sun4i_usb_phy_data(phy);
 	int ret;
 	u32 val;
+
+	/*
+	 * The DWC3 USB2 PHY needs its 200 ohm reference calibrated before
+	 * the core reset is released, and it must leave IDDQ while still
+	 * held in reset. The generic path below does neither in the right
+	 * order, so handle this PHY separately.
+	 */
+	if (phy->index == 2 && data->cfg->has_u2p0_calibration &&
+	    data->syscon) {
+		ret = clk_prepare_enable(phy->clk);
+		if (ret)
+			return ret;
+		ret = clk_prepare_enable(phy->clk2);
+		if (ret)
+			goto err_clk;
+
+		/* Keep the PHY in reset while configuring it. */
+		ret = reset_control_assert(phy->reset);
+		if (ret)
+			goto err_clk2;
+
+		val = readl(phy->pmu + REG_HCI_PHY_CTL);
+		val |= PHY_CTL_SIDDQ;
+		writel(val, phy->pmu + REG_HCI_PHY_CTL);
+
+		/* Select the trimmed 200 ohm reference resistor. */
+		ret = regmap_read(data->syscon, U2P0_RESCAL_CTRL_REG,
+				  &data->u2p0_rescal);
+		if (ret)
+			goto err_siddq;
+		ret = regmap_read(data->syscon, U2P0_RES1_CTRL_REG,
+				  &data->u2p0_res1);
+		if (ret)
+			goto err_siddq;
+
+		ret = regmap_update_bits(data->syscon, U2P0_RESCAL_CTRL_REG,
+					 U2P0_RESCAL_CTRL_MASK,
+					 U2P0_RESCAL_CTRL_TRIM_SEL);
+		if (ret)
+			goto err_siddq;
+		ret = regmap_update_bits(data->syscon, U2P0_RES1_CTRL_REG,
+					 U2P0_RES1_TRIM_MASK, 0);
+		if (ret)
+			goto err_rescal;
+
+		/* IDDQ off while still in reset (documented HW requirement). */
+		val = readl(phy->pmu + REG_HCI_PHY_CTL);
+		val |= U2P0_PHYCTL_OTG_DISABLE | PHY_CTL_VBUSVLDEXT;
+		val &= ~PHY_CTL_SIDDQ;
+		writel(val, phy->pmu + REG_HCI_PHY_CTL);
+
+		ret = reset_control_deassert(phy->reset);
+		if (ret)
+			goto err_reset;
+
+		if (data->cfg->skip_u2p0_passby)
+			writel(0, phy->pmu);
+		else
+			sun4i_usb_phy_passby(phy, 1);
+		writel(U2P0_TUNE_VALUE, phy->pmu + U2P0_TUNE_REG);
+
+		return 0;
+
+err_reset:
+		val = readl(phy->pmu + REG_HCI_PHY_CTL);
+		val &= ~(U2P0_PHYCTL_OTG_DISABLE | PHY_CTL_VBUSVLDEXT);
+		val |= PHY_CTL_SIDDQ;
+		writel(val, phy->pmu + REG_HCI_PHY_CTL);
+err_rescal:
+		regmap_update_bits(data->syscon, U2P0_RESCAL_CTRL_REG,
+				   U2P0_RESCAL_CTRL_MASK, data->u2p0_rescal);
+		regmap_update_bits(data->syscon, U2P0_RES1_CTRL_REG,
+				   U2P0_RES1_TRIM_MASK, data->u2p0_res1);
+err_siddq:
+		val = readl(phy->pmu + REG_HCI_PHY_CTL);
+		val &= ~PHY_CTL_SIDDQ;
+		writel(val, phy->pmu + REG_HCI_PHY_CTL);
+err_clk2:
+		clk_disable_unprepare(phy->clk2);
+err_clk:
+		clk_disable_unprepare(phy->clk);
+		return ret;
+	}
 
 	ret = clk_prepare_enable(phy->clk);
 	if (ret)
@@ -269,6 +384,10 @@ static int sun4i_usb_phy_init(struct phy *_phy)
 		clk_disable_unprepare(phy->clk);
 		return ret;
 	}
+
+	/* Some SoCs want SIDDQ cleared while the PHY is still in reset. */
+	if (data->cfg->siddq_before_reset)
+		sun4i_usb_phy_clear_hci_phy_ctl(phy);
 
 	ret = reset_control_deassert(phy->reset);
 	if (ret) {
@@ -321,11 +440,8 @@ static int sun4i_usb_phy_init(struct phy *_phy)
 		clk_disable_unprepare(phy->clk2);
 	}
 
-	if (phy->pmu && data->cfg->hci_phy_ctl_clear) {
-		val = readl(phy->pmu + REG_HCI_PHY_CTL);
-		val &= ~data->cfg->hci_phy_ctl_clear;
-		writel(val, phy->pmu + REG_HCI_PHY_CTL);
-	}
+	if (!data->cfg->siddq_before_reset)
+		sun4i_usb_phy_clear_hci_phy_ctl(phy);
 
 	if (data->cfg->siddq_in_base) {
 		if (phy->index == 0) {
@@ -369,6 +485,35 @@ static int sun4i_usb_phy_exit(struct phy *_phy)
 {
 	struct sun4i_usb_phy *phy = phy_get_drvdata(_phy);
 	struct sun4i_usb_phy_data *data = to_sun4i_usb_phy_data(phy);
+	int ret;
+	u32 val;
+
+	if (phy->index == 2 && data->cfg->has_u2p0_calibration &&
+	    data->syscon) {
+		val = readl(phy->pmu + REG_HCI_PHY_CTL);
+		val &= ~(U2P0_PHYCTL_OTG_DISABLE | PHY_CTL_VBUSVLDEXT);
+		val |= PHY_CTL_SIDDQ;
+		writel(val, phy->pmu + REG_HCI_PHY_CTL);
+
+		ret = reset_control_assert(phy->reset);
+		if (ret)
+			dev_err(&_phy->dev, "Failed to assert USB2 reset: %d\n", ret);
+
+		ret = regmap_update_bits(data->syscon, U2P0_RESCAL_CTRL_REG,
+					 U2P0_RESCAL_CTRL_MASK, data->u2p0_rescal);
+		if (ret)
+			dev_err(&_phy->dev, "Failed to restore USB2 rescal: %d\n", ret);
+
+		ret = regmap_update_bits(data->syscon, U2P0_RES1_CTRL_REG,
+					 U2P0_RES1_TRIM_MASK, data->u2p0_res1);
+		if (ret)
+			dev_err(&_phy->dev, "Failed to restore USB2 trim: %d\n", ret);
+
+		sun4i_usb_phy_passby(phy, 0);
+		clk_disable_unprepare(phy->clk2);
+		clk_disable_unprepare(phy->clk);
+		return 0;
+	}
 
 	if (phy->index == 0) {
 		if (data->cfg->siddq_in_base) {
@@ -739,6 +884,14 @@ static int sun4i_usb_phy_probe(struct platform_device *pdev)
 	if (IS_ERR(data->base))
 		return PTR_ERR(data->base);
 
+	if (data->cfg->has_u2p0_calibration) {
+		data->syscon = syscon_regmap_lookup_by_phandle(np,
+							       "allwinner,sram");
+		if (IS_ERR(data->syscon))
+			return dev_err_probe(dev, PTR_ERR(data->syscon),
+					     "failed to get system control regmap\n");
+	}
+
 	data->id_det_gpio = devm_gpiod_get_optional(dev, "usb0_id_det",
 						    GPIOD_IN);
 	if (IS_ERR(data->id_det_gpio)) {
@@ -787,7 +940,16 @@ static int sun4i_usb_phy_probe(struct platform_device *pdev)
 			continue;
 
 		snprintf(name, sizeof(name), "usb%d_reset", i);
-		phy->reset = devm_reset_control_get(dev, name);
+		/*
+		 * The A733 U2P0 reset is the SERDES USB3_USB2_PHY reset, which
+		 * this driver must actively assert while calibrating the PHY.
+		 * assert() on a shared reset is a no-op (and warns), so request
+		 * this one exclusively. No other consumer claims it.
+		 */
+		if (i == 2 && data->cfg->has_u2p0_calibration)
+			phy->reset = devm_reset_control_get_exclusive(dev, name);
+		else
+			phy->reset = devm_reset_control_get_shared(dev, name);
 		if (IS_ERR(phy->reset)) {
 			if (PTR_ERR(phy->reset) == -ENOENT)
 				break;
@@ -828,6 +990,16 @@ static int sun4i_usb_phy_probe(struct platform_device *pdev)
 				dev_err(dev, "failed to get clock %s\n", name);
 				return PTR_ERR(phy->clk2);
 			}
+		} else if (i == 0 && data->cfg->needs_otg_bus_clk) {
+			/*
+			 * The PHY0 control registers are behind the OTG bus
+			 * gate: hold it as PHY0's extra clock, from init to
+			 * exit.
+			 */
+			phy->clk2 = devm_clk_get(dev, "bus");
+			if (IS_ERR(phy->clk2))
+				return dev_err_probe(dev, PTR_ERR(phy->clk2),
+						     "failed to get clock bus\n");
 		} else {
 			snprintf(name, sizeof(name), "pmu%d_clk", i);
 			phy->clk2 = devm_clk_get_optional(dev, name);
@@ -987,6 +1159,18 @@ static const struct sun4i_usb_phy_cfg sun20i_d1_cfg = {
 	.siddq_in_base = true,
 };
 
+static const struct sun4i_usb_phy_cfg sun60i_a733_cfg = {
+	.phyctl_offset = REG_PHYCTL_A33,
+	.dedicated_clocks = true,
+	.hci_phy_ctl_clear = PHY_CTL_SIDDQ,
+	.phy0_dual_route = true,
+	.siddq_in_base = true,
+	.siddq_before_reset = true,
+	.needs_otg_bus_clk = true,
+	.has_u2p0_calibration = true,
+	.skip_u2p0_passby = true,
+};
+
 static const struct sun4i_usb_phy_cfg sun50i_a64_cfg = {
 	.disc_thresh = 3,
 	.phyctl_offset = REG_PHYCTL_A33,
@@ -1024,6 +1208,7 @@ static const struct of_device_id sun4i_usb_phy_of_match[] = {
 	{ .compatible = "allwinner,sun8i-h3-usb-phy", .data = &sun8i_h3_cfg },
 	{ .compatible = "allwinner,sun8i-r40-usb-phy", .data = &sun8i_r40_cfg },
 	{ .compatible = "allwinner,sun8i-v3s-usb-phy", .data = &sun8i_v3s_cfg },
+	{ .compatible = "allwinner,sun60i-a733-usb-phy", .data = &sun60i_a733_cfg },
 	{ .compatible = "allwinner,sun20i-d1-usb-phy", .data = &sun20i_d1_cfg },
 	{ .compatible = "allwinner,sun50i-a64-usb-phy",
 	  .data = &sun50i_a64_cfg},

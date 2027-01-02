@@ -6,6 +6,9 @@
 #ifndef _SUNXI_ENGINE_H_
 #define _SUNXI_ENGINE_H_
 
+#include <drm/drm_color_mgmt.h>
+#include <uapi/linux/media-bus-format.h>
+
 struct drm_plane;
 struct drm_crtc;
 struct drm_device;
@@ -21,6 +24,18 @@ struct sunxi_engine;
  * implement the proper behaviour.
  */
 struct sunxi_engine_ops {
+	/**
+	 * @sync:
+	 *
+	 * This callback synchronizes with any pending register update
+	 * mechanism of the engine, so another update source (like the
+	 * writeback register queue) can be triggered without racing
+	 * with it.
+	 *
+	 * This function is optional.
+	 */
+	void (*sync)(struct sunxi_engine *engine);
+
 	/**
 	 * @atomic_begin:
 	 *
@@ -123,6 +138,17 @@ struct sunxi_engine_ops {
 	 */
 	void (*mode_set)(struct sunxi_engine *engine,
 			 const struct drm_display_mode *mode);
+
+	/**
+	 * @format_valid:
+	 *
+	 * This callback checks if the engine supports given output
+	 * media bus format. It is used for bridge format negotiation.
+	 *
+	 * This function is optional. When it is not implemented, only
+	 * MEDIA_BUS_FMT_RGB888_1X24 is considered supported.
+	 */
+	bool (*format_valid)(struct sunxi_engine *engine, u32 format);
 };
 
 /**
@@ -131,6 +157,9 @@ struct sunxi_engine_ops {
  * @node:	the of device node of the engine
  * @regs:	the regmap of the engine
  * @id:		the id of the engine (-1 if not used)
+ * @format:	the output media bus format of the engine
+ * @encoding:	the output YCbCr encoding of the engine, meaningless
+ *	when @format is RGB
  * @list:	engine list management
  */
 struct sunxi_engine {
@@ -140,9 +169,24 @@ struct sunxi_engine {
 	struct regmap			*regs;
 
 	int id;
+	u32 format;
+	enum drm_color_encoding encoding;
 
 	struct list_head		list;
 };
+
+/**
+ * sunxi_engine_commit() - commit all changes of the engine
+ * @engine:	pointer to the engine
+ * @crtc:	pointer to crtc the engine is associated with
+ * @state:	atomic state
+ */
+static inline void
+sunxi_engine_sync(struct sunxi_engine *engine)
+{
+	if (engine->ops && engine->ops->sync)
+		engine->ops->sync(engine);
+}
 
 /**
  * sunxi_engine_commit() - commit all changes of the engine
@@ -217,5 +261,19 @@ sunxi_engine_mode_set(struct sunxi_engine *engine,
 {
 	if (engine->ops && engine->ops->mode_set)
 		engine->ops->mode_set(engine, mode);
+}
+
+/**
+ * sunxi_engine_format_valid - Check if engine supports output format
+ * @engine:	pointer to the engine
+ * @format:	output media bus format
+ */
+static inline bool
+sunxi_engine_format_valid(struct sunxi_engine *engine, u32 format)
+{
+	if (engine->ops && engine->ops->format_valid)
+		return engine->ops->format_valid(engine, format);
+
+	return format == MEDIA_BUS_FMT_RGB888_1X24;
 }
 #endif /* _SUNXI_ENGINE_H_ */
