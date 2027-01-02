@@ -21,6 +21,7 @@ int pvr_power_device_resume(struct device *dev);
 int pvr_power_device_idle(struct device *dev);
 
 int pvr_power_reset(struct pvr_device *pvr_dev, bool hard_reset);
+bool pvr_reset_should_queue(unsigned int busy, unsigned int reset_writers);
 
 static __always_inline int
 pvr_power_get(struct pvr_device *pvr_dev)

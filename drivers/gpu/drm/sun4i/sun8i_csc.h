@@ -10,6 +10,7 @@
 
 struct drm_plane_state;
 struct sun8i_layer;
+struct sun8i_rdma;
 
 /* VI channel CSC units offsets */
 #define CCSC00_OFFSET 0xAA050
@@ -18,12 +19,19 @@ struct sun8i_layer;
 #define CCSC10_OFFSET 0xA0000
 #define CCSC11_OFFSET 0xF0000
 
+#define DE33_CCSC_BASE 0x800
+
 #define SUN8I_CSC_CTRL(base)		((base) + 0x0)
 #define SUN8I_CSC_COEFF(base, i)	((base) + 0x10 + 4 * (i))
+
+#define SUN50I_CSC_COEFF(base, i)	((base) + 0x04 + 4 * (i))
+#define SUN50I_CSC_ALPHA(base)		((base) + 0x40)
 
 #define SUN8I_CSC_CTRL_EN		BIT(0)
 
 void sun8i_csc_config(struct sun8i_layer *layer,
 		      struct drm_plane_state *state);
+int sun8i_csc_init(struct sun8i_layer *layer, struct sun8i_rdma *rdma,
+		   void __iomem *reg_base, u32 reg_offset_base);
 
 #endif

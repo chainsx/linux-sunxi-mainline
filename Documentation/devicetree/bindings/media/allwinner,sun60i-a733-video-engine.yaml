@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/allwinner,sun60i-a733-video-engine.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Allwinner A733 video decoder and encoder
+
+maintainers:
+  - chainsx <i@chainsx.cn>
+
+description: |
+  The A733 has separate video decoding and encoding engines. Each engine
+  has its own registers, interrupt, clock gates, reset and power domain.
+
+properties:
+  compatible:
+    enum:
+      - allwinner,sun60i-a733-video-engine
+      - allwinner,sun60i-a733-video-engine-enc
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    items:
+      - description: Register interface clock
+      - description: Video engine module clock
+      - description: Video engine memory clock
+      - description: AHB master gate
+      - description: MBUS master gate
+
+  clock-names:
+    items:
+      - const: ahb
+      - const: mod
+      - const: ram
+      - const: ahb-master
+      - const: mbus-master
+
+  resets:
+    maxItems: 1
+
+  power-domains:
+    maxItems: 1
+
+  memory-region:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+  - clock-names
+  - resets
+  - power-domains
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/sun60i-a733-ccu.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/power/allwinner,sun60i-a733-pck-600.h>
+    #include <dt-bindings/reset/sun60i-a733-ccu.h>
+
+    video-codec@1c10000 {
+        compatible = "allwinner,sun60i-a733-video-engine-enc";
+        reg = <0x01c10000 0x1000>;
+        interrupts = <GIC_SPI 48 IRQ_TYPE_LEVEL_HIGH>;
+        clocks = <&ccu CLK_BUS_VE_ENC0>, <&ccu CLK_VE_ENC0>,
+                 <&ccu CLK_MBUS_VE_ENC0>, <&ccu CLK_AHB_VE_ENC>,
+                 <&ccu CLK_MBUS_VE_ENC0_GATE>;
+        clock-names = "ahb", "mod", "ram", "ahb-master", "mbus-master";
+        assigned-clocks = <&ccu CLK_VE_ENC0>;
+        assigned-clock-parents = <&ccu CLK_PLL_VE1>;
+        resets = <&ccu RST_BUS_VE_ENC0>;
+        power-domains = <&pck600 PD_VE_ENC>;
+    };

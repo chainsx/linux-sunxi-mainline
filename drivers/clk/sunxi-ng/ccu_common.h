@@ -73,6 +73,7 @@ struct ccu_pll_nb {
 
 	u32	enable;
 	u32	lock;
+	u32	settle_us;
 };
 
 #define to_ccu_pll_nb(_nb) container_of(_nb, struct ccu_pll_nb, clk_nb)

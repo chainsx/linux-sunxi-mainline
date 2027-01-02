@@ -369,6 +369,17 @@ done:
 	if (DWC3_VER_IS_WITHIN(DWC31, ANY, 180A))
 		msleep(50);
 
+	if (dwc->dr_mode == USB_DR_MODE_HOST &&
+	    dwc->phy_soft_reset_after_csftrst) {
+		reg = dwc3_readl(dwc, DWC3_GUSB2PHYCFG(0));
+		reg |= DWC3_GUSB2PHYCFG_PHYSOFTRST;
+		dwc3_writel(dwc, DWC3_GUSB2PHYCFG(0), reg);
+		usleep_range(1000, 2000);
+		reg &= ~DWC3_GUSB2PHYCFG_PHYSOFTRST;
+		dwc3_writel(dwc, DWC3_GUSB2PHYCFG(0), reg);
+		usleep_range(1000, 2000);
+	}
+
 	return 0;
 }
 
@@ -1873,6 +1884,10 @@ static void dwc3_get_properties(struct dwc3 *dwc)
 
 	dwc->dis_split_quirk = device_property_read_bool(dev,
 				"snps,dis-split-quirk");
+	dwc->keep_roothub_ports_powered = device_property_read_bool(dev,
+				"snps,keep-roothub-ports-powered");
+	dwc->phy_soft_reset_after_csftrst = device_property_read_bool(dev,
+				"snps,phy-soft-reset-after-csftrst");
 
 	dwc->lpm_nyet_threshold = lpm_nyet_threshold;
 	dwc->tx_de_emphasis = tx_de_emphasis;

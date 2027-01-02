@@ -37,6 +37,7 @@ properties:
           - const: img,img-rogue
       - items:
           - enum:
+              - allwinner,sun60i-a733-gpu
               - thead,th1520-gpu
           - const: img,img-bxm-4-64
           - const: img,img-rogue
@@ -86,6 +87,17 @@ properties:
 
   resets:
     maxItems: 1
+
+  power-supply:
+    description: Supply feeding the GPU core, scaled along with its clock.
+
+  operating-points-v2: true
+
+  opp-table:
+    type: object
+
+  "#cooling-cells":
+    const: 2
 
 required:
   - compatible

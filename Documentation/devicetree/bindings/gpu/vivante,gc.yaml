@@ -35,16 +35,19 @@ properties:
       - description: Shader clock (only required if GPU has feature PIPE_3D)
       - description: AHB/slave interface clock (only required if GPU can gate
           slave interface independently)
+      - description: AHB bus gate clock (when provided as a separate gate)
     minItems: 1
 
   clock-names:
     items:
-      enum: [ bus, core, shader, reg ]
+      enum: [ bus, core, shader, reg, ahb ]
     minItems: 1
-    maxItems: 4
+    maxItems: 5
 
   resets:
-    maxItems: 1
+    description: Core, AXI, AHB and SRAM resets on Allwinner A733.
+    minItems: 1
+    maxItems: 4
 
   power-domains:
     maxItems: 1

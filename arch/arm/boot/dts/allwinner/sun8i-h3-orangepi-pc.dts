@@ -185,13 +185,9 @@
 		regulator-name = "vdd-cpux";
 		silergy,fixed-microvolt = <1200000>;
 		/*
-		 * The datasheet uses 1.1V as the minimum value of VDD-CPUX,
-		 * however both the Armbian DVFS table and the official one
-		 * have operating points with voltage under 1.1V, and both
-		 * DVFS table are known to work properly at the lowest
-		 * operating point.
-		 *
-		 * Use 1.0V as the minimum voltage instead.
+		 * The datasheet specifies a 1.1 V minimum. Both the vendor
+		 * and community DVFS tables work at lower voltages.
+		 * Allow 1.0 V for the lowest operating point.
 		 */
 		regulator-min-microvolt = <1000000>;
 		regulator-max-microvolt = <1300000>;

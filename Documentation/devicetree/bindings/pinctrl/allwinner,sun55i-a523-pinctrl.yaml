@@ -4,7 +4,7 @@
 $id: http://devicetree.org/schemas/pinctrl/allwinner,sun55i-a523-pinctrl.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Allwinner A523 Pin Controller
+title: Allwinner A523 & A733 Pin Controller
 
 maintainers:
   - Andre Przywara <andre.przywara@arm.com>
@@ -28,6 +28,13 @@ properties:
     enum:
       - allwinner,sun55i-a523-pinctrl
       - allwinner,sun55i-a523-r-pinctrl
+      - allwinner,sun60i-a733-pinctrl
+      - allwinner,sun60i-a733-r-pinctrl
+
+  regulator-vcc-pf:
+    $ref: /schemas/regulator/regulator.yaml#
+    description: Port F voltage selector for the SD card signal lines.
+    unevaluatedProperties: false
 
   reg:
     maxItems: 1
@@ -124,8 +131,20 @@ allOf:
   - if:
       properties:
         compatible:
-          enum:
-            - allwinner,sun55i-a523-pinctrl
+          const: allwinner,sun60i-a733-pinctrl
+    then:
+      properties:
+        interrupts:
+          minItems: 10
+          maxItems: 10
+    else:
+      properties:
+        regulator-vcc-pf: false
+
+  - if:
+      properties:
+        compatible:
+          const: allwinner,sun55i-a523-pinctrl
 
     then:
       properties:
@@ -138,6 +157,7 @@ allOf:
         compatible:
           enum:
             - allwinner,sun55i-a523-r-pinctrl
+            - allwinner,sun60i-a733-r-pinctrl
 
     then:
       properties:

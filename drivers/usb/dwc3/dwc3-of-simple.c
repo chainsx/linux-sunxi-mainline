@@ -21,6 +21,7 @@
 #include <linux/of_platform.h>
 #include <linux/pm_runtime.h>
 #include <linux/reset.h>
+#include <linux/regulator/consumer.h>
 
 struct dwc3_of_simple {
 	struct device		*dev;
@@ -71,6 +72,26 @@ static int dwc3_of_simple_probe(struct platform_device *pdev)
 	ret = clk_bulk_prepare_enable(simple->num_clocks, simple->clks);
 	if (ret)
 		goto err_clk_put_all;
+
+	/*
+	 * The A733 DWC3 glue drives VBUS for the USB2 side (the on-board
+	 * FE1.1S hub) through a load switch. The core needs the regulator
+	 * enabled before the child dwc3 probes and issues its HCRST,
+	 * otherwise PORTSC.PP stays 0 and nothing enumerates. Request it
+	 * here - the glue owns the board-level VBUS, not the generic core.
+	 * Optional: boards without the property keep working (-ENODEV).
+	 */
+	/* The A733 glue is host-only; dr_mode lives on the child dwc3 node,
+	 * so do not gate this on usb_get_dr_mode(dev) (it would be UNKNOWN). */
+	if (of_device_is_compatible(np, "allwinner,sun60i-a733-dwc3")) {
+		ret = devm_regulator_get_enable_optional(dev, "vbus");
+		if (ret && ret != -ENODEV) {
+			dev_err(dev, "failed to enable VBUS: %d\n", ret);
+			goto err_clk_disable;
+		}
+		if (!ret)
+			dev_info(dev, "A733 DWC3: VBUS regulator enabled\n");
+	}
 
 	ret = of_platform_populate(np, NULL, NULL, dev);
 	if (ret)
@@ -172,6 +193,7 @@ static const struct of_device_id of_dwc3_simple_match[] = {
 	{ .compatible = "rockchip,rk3399-dwc3" },
 	{ .compatible = "sprd,sc9860-dwc3" },
 	{ .compatible = "allwinner,sun50i-h6-dwc3" },
+	{ .compatible = "allwinner,sun60i-a733-dwc3" },
 	{ .compatible = "hisilicon,hi3670-dwc3" },
 	{ .compatible = "hisilicon,hi3798mv200-dwc3" },
 	{ .compatible = "intel,keembay-dwc3" },

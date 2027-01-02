@@ -6,6 +6,8 @@
 #ifndef __ETNAVIV_GPU_H__
 #define __ETNAVIV_GPU_H__
 
+#include <linux/irqreturn.h>
+
 #include "etnaviv_cmdbuf.h"
 #include "etnaviv_gem.h"
 #include "etnaviv_mmu.h"
@@ -135,6 +137,17 @@ struct etnaviv_gpu {
 	u32 next_user_fence;
 	u32 next_fence;
 	u32 completed_fence;
+
+	/*
+	 * NPU completion events can arrive before the NN engine has finished
+	 * writing (Allwinner A733 VIP9000): the IRQ handler passes the events
+	 * to the IRQ thread, which waits for idle before signalling fences.
+	 */
+	atomic_t npu_pending_events;
+	u32 npu_idle_waits;
+	u32 npu_idle_timeouts;
+	u32 npu_idle_max_us;
+	u64 npu_idle_total_us;
 	wait_queue_head_t fence_event;
 	u64 fence_context;
 	spinlock_t fence_spinlock;
@@ -159,6 +172,7 @@ struct etnaviv_gpu {
 	struct clk *clk_reg;
 	struct clk *clk_core;
 	struct clk *clk_shader;
+	struct clk *clk_ahb;
 	struct reset_control *rst;
 
 	unsigned int freq_scale;
@@ -167,6 +181,35 @@ struct etnaviv_gpu {
 	unsigned long base_rate_shader;
 };
 
+static inline u32 gpu_fix_power_address(struct etnaviv_gpu *gpu, u32 reg)
+{
+	/* Power registers in GC300 < 2.0 are offset by 0x100 */
+	if (gpu->identity.model == chipModel_GC300 &&
+	    gpu->identity.revision < 0x2000)
+		reg += 0x100;
+
+	return reg;
+}
+
+#if IS_ENABLED(CONFIG_KUNIT)
+int etnaviv_hw_reset(struct etnaviv_gpu *gpu);
+void etnaviv_gpu_enable_mlcg(struct etnaviv_gpu *gpu);
+bool etnaviv_npu_needs_idle_wait(struct etnaviv_gpu *gpu);
+int etnaviv_npu_wait_idle(struct etnaviv_gpu *gpu);
+irqreturn_t etnaviv_gpu_irq_handler(int irq, void *data);
+irqreturn_t etnaviv_gpu_irq_thread(int irq, void *data);
+#endif
+
+/*
+ * The register accessors are out of line only when the NPU KUnit test is
+ * built, so that it can redirect them; otherwise they stay inline MMIO.
+ */
+#if IS_ENABLED(CONFIG_DRM_ETNAVIV_KUNIT_TEST)
+void gpu_write(struct etnaviv_gpu *gpu, u32 reg, u32 data);
+u32 gpu_read(struct etnaviv_gpu *gpu, u32 reg);
+void gpu_write_power(struct etnaviv_gpu *gpu, u32 reg, u32 data);
+u32 gpu_read_power(struct etnaviv_gpu *gpu, u32 reg);
+#else
 static inline void gpu_write(struct etnaviv_gpu *gpu, u32 reg, u32 data)
 {
 	writel(data, gpu->mmio + reg);
@@ -184,16 +227,6 @@ static inline u32 gpu_read(struct etnaviv_gpu *gpu, u32 reg)
 	return readl(gpu->mmio + reg);
 }
 
-static inline u32 gpu_fix_power_address(struct etnaviv_gpu *gpu, u32 reg)
-{
-	/* Power registers in GC300 < 2.0 are offset by 0x100 */
-	if (gpu->identity.model == chipModel_GC300 &&
-	    gpu->identity.revision < 0x2000)
-		reg += 0x100;
-
-	return reg;
-}
-
 static inline void gpu_write_power(struct etnaviv_gpu *gpu, u32 reg, u32 data)
 {
 	writel(data, gpu->mmio + gpu_fix_power_address(gpu, reg));
@@ -203,11 +236,24 @@ static inline u32 gpu_read_power(struct etnaviv_gpu *gpu, u32 reg)
 {
 	return readl(gpu->mmio + gpu_fix_power_address(gpu, reg));
 }
+#endif
 
 static inline void gpu_write_power_sync(struct etnaviv_gpu *gpu, u32 reg, u32 data)
 {
 	gpu_write_power(gpu, reg, data);
 	gpu_read_power(gpu, reg);
+}
+
+/*
+ * The Allwinner A733 VIP9000 (revision 0x9202) runs in PDMODE: secure MMU
+ * page directory mode, an NN init command stream, and completion events
+ * that come before the core is idle. Other VIP9000 revisions are not
+ * tested with this support.
+ */
+static inline bool etnaviv_is_vip_pdmode(const struct etnaviv_gpu *gpu)
+{
+	return gpu->identity.model == 0x9000 &&
+	       gpu->identity.revision == 0x9202;
 }
 
 int etnaviv_gpu_get_param(struct etnaviv_gpu *gpu, u32 param, u64 *value);

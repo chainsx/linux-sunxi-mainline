@@ -116,6 +116,8 @@ properties:
             a PHY-viewport-based interface, but some platform may have
             specifically designed one.
           const: phy_reg
+        - description: Interrupt Translation Service interface clock
+          const: its
         - description:
             Vendor-specific clock names. Consider using the generic names
             above for new bindings.
@@ -173,6 +175,8 @@ properties:
           const: hot
         - description: Cold reset signal
           const: pwr
+        - description: Interrupt Translation Service interface reset
+          const: its
         - description:
             Vendor-specific reset names. Consider using the generic names
             above for new bindings.

@@ -192,6 +192,7 @@ int cedrus_hw_suspend(struct device *device)
 	clk_disable_unprepare(dev->ram_clk);
 	clk_disable_unprepare(dev->mod_clk);
 	clk_disable_unprepare(dev->ahb_clk);
+	clk_bulk_disable_unprepare(dev->num_master_clks, dev->master_clks);
 
 	reset_control_assert(dev->rstc);
 
@@ -210,11 +211,15 @@ int cedrus_hw_resume(struct device *device)
 		return ret;
 	}
 
+	ret = clk_bulk_prepare_enable(dev->num_master_clks, dev->master_clks);
+	if (ret)
+		goto err_rst;
+
 	ret = clk_prepare_enable(dev->ahb_clk);
 	if (ret) {
 		dev_err(dev->dev, "Failed to enable AHB clock\n");
 
-		goto err_rst;
+		goto err_master_clks;
 	}
 
 	ret = clk_prepare_enable(dev->mod_clk);
@@ -237,6 +242,8 @@ err_mod_clk:
 	clk_disable_unprepare(dev->mod_clk);
 err_ahb_clk:
 	clk_disable_unprepare(dev->ahb_clk);
+err_master_clks:
+	clk_bulk_disable_unprepare(dev->num_master_clks, dev->master_clks);
 err_rst:
 	reset_control_assert(dev->rstc);
 
@@ -273,10 +280,18 @@ int cedrus_hw_probe(struct cedrus_dev *dev)
 		return ret;
 	}
 
-	ret = sunxi_sram_claim(dev->dev);
+	/* A733 has dedicated SRAM and separate AHB and MBUS gates. */
+	if (variant->split_engine) {
+		dev->num_master_clks = ARRAY_SIZE(dev->master_clks);
+		dev->master_clks[0].id = "ahb-master";
+		dev->master_clks[1].id = "mbus-master";
+		ret = devm_clk_bulk_get(dev->dev, dev->num_master_clks,
+					dev->master_clks);
+	} else {
+		ret = sunxi_sram_claim(dev->dev);
+	}
 	if (ret) {
-		dev_err(dev->dev, "Failed to claim SRAM\n");
-
+		dev_err_probe(dev->dev, ret, "Failed to acquire video resources\n");
 		goto err_mem;
 	}
 
@@ -339,7 +354,8 @@ int cedrus_hw_probe(struct cedrus_dev *dev)
 err_pm:
 	pm_runtime_disable(dev->dev);
 err_sram:
-	sunxi_sram_release(dev->dev);
+	if (!dev->num_master_clks)
+		sunxi_sram_release(dev->dev);
 err_mem:
 	of_reserved_mem_device_release(dev->dev);
 
@@ -352,7 +368,8 @@ void cedrus_hw_remove(struct cedrus_dev *dev)
 	if (!pm_runtime_status_suspended(dev->dev))
 		cedrus_hw_suspend(dev->dev);
 
-	sunxi_sram_release(dev->dev);
+	if (!dev->num_master_clks)
+		sunxi_sram_release(dev->dev);
 
 	of_reserved_mem_device_release(dev->dev);
 }

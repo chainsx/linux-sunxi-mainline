@@ -15,3 +15,17 @@ config VIDEO_SUNXI_CEDRUS
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called sunxi-cedrus.
+
+config VIDEO_SUNXI_CEDRUS_ENCODER
+	tristate "Allwinner A733 video encoder"
+	depends on VIDEO_DEV && PM && COMMON_CLK && RESET_CONTROLLER
+	depends on HAS_DMA && OF
+	select MEDIA_CONTROLLER
+	select VIDEOBUF2_DMA_CONTIG
+	select V4L2_MEM2MEM_DEV
+	help
+	  Enable the V4L2 memory-to-memory H.264 and HEVC encoder on
+	  Allwinner A733 systems. The encoder accepts NV12 input and has
+	  its own register block, interrupt and power domain.
+
+	  To build a module, choose M. The module is called sunxi-cedrus-enc.

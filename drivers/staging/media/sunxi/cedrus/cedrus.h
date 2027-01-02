@@ -22,6 +22,7 @@
 #include <media/videobuf2-v4l2.h>
 #include <media/videobuf2-dma-contig.h>
 
+#include <linux/clk.h>
 #include <linux/iopoll.h>
 #include <linux/platform_device.h>
 #include <linux/workqueue.h>
@@ -175,6 +176,7 @@ struct cedrus_dec_ops {
 struct cedrus_variant {
 	unsigned int	capabilities;
 	unsigned int	mod_rate;
+	bool		split_engine;
 };
 
 struct cedrus_dev {
@@ -194,6 +196,8 @@ struct cedrus_dev {
 	struct clk		*mod_clk;
 	struct clk		*ahb_clk;
 	struct clk		*ram_clk;
+	struct clk_bulk_data	master_clks[2];
+	unsigned int		num_master_clks;
 
 	struct reset_control	*rstc;
 
